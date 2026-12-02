@@ -245,6 +245,18 @@ A third tab, **👤 Inscrições**, sits next to Home/Busca on the XHamster plat
 
 Validated with Flask's test client against the live site (creator page 1/2 → 46 videos each, zero overlap; page 99 → empty without error; unknown creator → "não encontrado"; channel pages parse; `/api/search` + `/api/search/more` paginate a creator; cookie parsing for all three formats; fake cookies rejected and *not* saved; extractor unit-tested on synthetic logged-in-shaped data) and Playwright against a scratch copy (tab and paste box render, query/category/sort controls hidden in this mode, a mocked subscription list renders cards, clicking one loads its 46 videos with the "← Inscrições" bar, going back clears the grid, "Abrir" by URL works, no JS errors). Not testable here: the real subscription list, since no XHamster account was available.
 
+### XHamster — Video page
+
+Clicking an XHamster result's **title** (Home, Busca, creator lists and the XHamster part of "🌐 Tudo" — the title turns into a link; nothing changes on other platforms) opens that video's own page as a full-screen view: the video **centered and paused**, its title/duration/views, a manual **Baixar** button (the usual `FormatModal` quality picker), and under it **Vídeos indicados** — the site's related videos in **two columns**, each with the select checkbox, the manual download button, and a clickable title that goes one level deeper. Related cards deliberately have **no in-card player or play button** (`VideoCard`'s `noPlay`) — playback only happens on the video page. Selecting several related videos shows the usual bulk-download bar inside the page.
+
+**Navigation is a stack**: every opened page is pushed on `xhStack` *and* as a browser-history entry (`history.pushState`), so the **← Voltar** button, the browser's back button and the Android back gesture all do the same thing — pop one level, down to the results grid, which stays mounted underneath with its scroll position. Going back to a page already seen is instant (per-page cache of its details/related/player URL, dropped when the view closes). Without the history entry, the Android back gesture would have left the installed app instead of going back a page.
+
+**Backend**: `POST /api/xhamster/video` accepts only `xhamster.com`/`*.xhamster.com` URLs whose path starts with `/videos/` (plus the usual public-address SSRF check — a lookalike such as `evilxhamster.com` is rejected), parses the page's `window.initials` — `videoModel` for the video itself, `relatedVideosComponent.videoTabInitialData.videoListProps.videoThumbProps` for the related list — and flags already-downloaded ones. The player URL isn't part of that response: the page asks the existing `/api/preview` (yt-dlp) in parallel, so the page shows right away with the poster and a spinner while the player resolves; if the player can't be resolved the manual download is still offered. The `<video>` has `controls preload="metadata"` and **no autoplay**.
+
+**Known limit — only the first batch of related videos**: the real page embeds 11 related items and then loads more through a separate paging API (`nextRelatedPageCountMap`, `maxPages: 8` in the payload) that isn't reproduced here, so the list stops at those 11.
+
+Validated with Flask's test client against the live site (video + 11 related parsed; non-XHamster, loopback, creator-page and lookalike-domain URLs all rejected with 400) and Playwright against a scratch copy using the real site: titles are links on the grid, the page opens with the player present and **paused** (no `autoplay`), related cards render in a 2-column grid with no play button, selecting one shows the bulk bar, clicking a related title goes to "Página 2", **Baixar** opens the quality picker above the page, "← Voltar" returns to page 1, the browser back button closes the view with the results grid still there, no JS errors.
+
 ### xFree — Selenium (home and search)
 Scrapes xfree.com (Vue.js/Nuxt SSR) via headless Chrome, for both Home and Search.
 
@@ -468,6 +480,7 @@ Validated with Flask's test client (every private/loopback/link-local/mapped-IPv
 | POST | `/api/search/start_all` | Start a "buscar em tudo" (all 8 platforms) search as a background task |
 | GET | `/api/search/task/<tid>` | Poll a background search task's status/results |
 | GET | `/api/xhamster/subscriptions` | List the creators/channels the XHamster account is subscribed to (needs saved cookies) |
+| POST | `/api/xhamster/video` | An XHamster video's own details plus its related videos (first batch of 11) |
 | POST | `/api/xhamster/cookies` | Verify and save the XHamster session cookies (`.xh_cookies.json`) |
 | POST | `/api/xhamster/logout` | Delete the saved XHamster session cookies |
 | GET | `/api/history` | List search history/favorites (server-side, SQLite) |

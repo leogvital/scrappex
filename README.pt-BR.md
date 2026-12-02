@@ -245,6 +245,18 @@ Uma terceira aba, **👤 Inscrições**, fica ao lado de Home/Busca na plataform
 
 Validado com o test client do Flask contra o site de verdade (página 1/2 de um criador → 46 vídeos cada, zero sobreposição; página 99 → vazio sem erro; criador inexistente → "não encontrado"; páginas de canal parseiam; `/api/search` + `/api/search/more` paginam um criador; parsing de cookies nos três formatos; cookies falsos rejeitados e *não* salvos; extrator testado em dados sintéticos no formato de página logada) e Playwright contra uma cópia isolada (a aba e a caixa de colar renderizam, os controles de query/categoria/ordenação somem nesse modo, uma lista de inscrições simulada renderiza os cartões, clicar num carrega os 46 vídeos com a barra "← Inscrições", voltar limpa a grade, "Abrir" por URL funciona, sem erros de JS). Não testável aqui: a lista de inscrições real, já que não havia conta do XHamster disponível.
 
+### XHamster — Página do vídeo
+
+Clicar no **título** de um resultado do XHamster (Home, Busca, listas de criador e a parte do XHamster do "🌐 Tudo" — o título vira link; nada muda nas outras plataformas) abre a página própria daquele vídeo em tela cheia: o vídeo **centralizado e pausado**, título/duração/views, um botão manual **Baixar** (o seletor de qualidade `FormatModal` de sempre) e embaixo **Vídeos indicados** — os vídeos relacionados do site em **duas colunas**, cada um com a caixa de seleção, o botão de download manual e um título clicável que entra um nível mais fundo. Os cards dos indicados **não têm player no card nem botão de play** (`noPlay` do `VideoCard`) de propósito — só se assiste na página do vídeo. Selecionar vários indicados mostra a barra de download em lote de sempre dentro da página.
+
+**A navegação é uma pilha**: cada página aberta entra no `xhStack` *e* no histórico do navegador (`history.pushState`), então o botão **← Voltar**, o botão voltar do navegador e o gesto de voltar do Android fazem a mesma coisa — desempilham um nível, até a grade de resultados, que continua montada por baixo com a posição de rolagem. Voltar pra uma página já vista é instantâneo (cache por página de detalhes/indicados/URL do player, descartado quando a tela fecha). Sem a entrada no histórico, o gesto de voltar do Android sairia do app instalado em vez de voltar uma página.
+
+**Backend**: `POST /api/xhamster/video` só aceita URLs `xhamster.com`/`*.xhamster.com` cujo caminho começa com `/videos/` (mais a checagem de SSRF de endereço público de sempre — um domínio parecido como `evilxhamster.com` é rejeitado), lê o `window.initials` da página — `videoModel` pro vídeo em si, `relatedVideosComponent.videoTabInitialData.videoListProps.videoThumbProps` pra lista de indicados — e marca os já baixados. A URL do player não faz parte dessa resposta: a página pergunta pro `/api/preview` existente (yt-dlp) em paralelo, então a tela aparece na hora com o pôster e um spinner enquanto o player resolve; se o player não resolver, o download manual continua oferecido. O `<video>` tem `controls preload="metadata"` e **nenhum autoplay**.
+
+**Limite conhecido — só o primeiro lote de indicados**: a página real embute 11 itens relacionados e depois carrega mais por uma API de paginação separada (`nextRelatedPageCountMap`, `maxPages: 8` no payload) que não está reproduzida aqui, então a lista para nesses 11.
+
+Validado com o test client do Flask contra o site de verdade (vídeo + 11 indicados lidos; URLs que não são do XHamster, loopback, página de criador e domínio parecido rejeitadas com 400) e Playwright contra uma cópia isolada usando o site real: os títulos são links na grade, a página abre com o player presente e **pausado** (sem `autoplay`), os cards dos indicados renderizam numa grade de 2 colunas sem botão de play, selecionar um mostra a barra de lote, clicar num título de indicado vai pra "Página 2", **Baixar** abre o seletor de qualidade por cima da página, "← Voltar" volta pra página 1, o botão voltar do navegador fecha a tela com a grade de resultados ainda lá, sem erros de JS.
+
 ### xFree — Selenium (home e busca)
 Scraping do xfree.com (Vue.js/Nuxt SSR) via Chrome headless, para Home e Busca.
 
@@ -468,6 +480,7 @@ Validado com o test client do Flask (toda URL privada/loopback/link-local/IPv6 m
 | POST | `/api/search/start_all` | Iniciar busca "buscar em tudo" (8 plataformas) como task em background |
 | GET | `/api/search/task/<tid>` | Consultar status/resultados de uma task de busca em background |
 | GET | `/api/xhamster/subscriptions` | Listar os criadores/canais em que a conta do XHamster está inscrita (precisa dos cookies salvos) |
+| POST | `/api/xhamster/video` | Detalhes de um vídeo do XHamster mais os vídeos indicados dele (primeiro lote de 11) |
 | POST | `/api/xhamster/cookies` | Verificar e salvar os cookies de sessão do XHamster (`.xh_cookies.json`) |
 | POST | `/api/xhamster/logout` | Apagar os cookies de sessão salvos do XHamster |
 | GET | `/api/history` | Listar histórico de busca/favoritos (persistido no servidor, SQLite) |

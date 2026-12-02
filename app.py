@@ -1273,6 +1273,60 @@ def _xh_fetch_subscriptions(cookies):
     return [], "Nenhuma inscrição encontrada nessa conta.", diag
 
 
+# ── XHamster video page ("página do vídeo" in the UI) ────────────────────────
+# Clicking an XHamster result's title opens that video centered (paused) with the
+# site's own "related videos" list under it. This returns the video's own details
+# plus the related list; the in-browser player URL comes from the existing
+# /api/preview, and downloads go through the usual /api/formats + /api/download.
+# Only the first related batch is available: the site embeds 11 items in the page
+# and loads further ones through a separate paging API that isn't reproduced here.
+def _xh_thumb_to_result(e):
+    from html import unescape
+    return {
+        "id":          str(e.get("id", "")),
+        "url":         e.get("pageURL", ""),
+        "title":       unescape(e.get("title") or "Vídeo"),
+        "uploader":    "",
+        "uploader_id": "",
+        "duration":    int(e.get("duration") or 0),
+        "thumbnail":   e.get("imageURL") or e.get("thumbURL") or "",
+        "view_count":  int(e.get("views") or 0),
+        "like_count":  0,
+    }
+
+
+@app.route("/api/xhamster/video", methods=["POST"])
+def xhamster_video_page():
+    from urllib.parse import urlparse
+    url = ((request.json or {}).get("url") or "").strip()
+    u = urlparse(url)
+    host = u.hostname or ""
+    if u.scheme not in ("http", "https") or not (host == "xhamster.com" or host.endswith(".xhamster.com")) \
+            or not u.path.startswith("/videos/"):
+        return jsonify({"error": "Não é uma página de vídeo do XHamster."}), 400
+    bad = _check_public_url(url)
+    if bad:
+        return jsonify({"error": bad}), 400
+    try:
+        data = _xh_get_initials(url, None)
+    except Exception as ex:
+        return jsonify({"error": f"Erro ao acessar a página do vídeo: {ex}"}), 502
+    vm = data.get("videoModel") or {}
+    related_raw = (((data.get("relatedVideosComponent") or {}).get("videoTabInitialData") or {})
+                   .get("videoListProps") or {}).get("videoThumbProps") or []
+    related = [r for r in (_xh_thumb_to_result(e) for e in related_raw) if r["url"]]
+    video = {
+        "id":         str(vm.get("id", "")),
+        "url":        vm.get("pageURL") or url,
+        "title":      _xh_thumb_to_result(vm)["title"] if vm else "Vídeo",
+        "duration":   int(vm.get("duration") or 0),
+        "thumbnail":  vm.get("thumbURL") or "",
+        "view_count": int(vm.get("views") or 0),
+    }
+    return jsonify({"video": video, "related": _mark_downloaded(related)})
+
+
+
 @app.route("/api/xhamster/subscriptions")
 def xhamster_subscriptions():
     cookies = _xh_load_cookies()

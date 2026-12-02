@@ -340,7 +340,10 @@
       </svg>
     );
 
-    function VideoCard({ video, onSelect, selected, isChecked, onToggleCheck, showCheckbox=true, checkKey }) {
+    // onOpenPage: when given, the title becomes a link to the video's own page
+    // (XHamster only). noPlay: no in-card player / play button (used for the
+    // related-videos list on that page, where the thumbnail is just an image).
+    function VideoCard({ video, onSelect, selected, isChecked, onToggleCheck, showCheckbox=true, checkKey, onOpenPage, noPlay=false }) {
       const [pv, setPv]       = useState(null); // null | "loading" | {url, thumbnail?} | {error}
       const [hov, setHov]     = useState(false);
       const [thumbErr, setThumbErr] = useState(false);
@@ -348,6 +351,7 @@
 
       async function handlePlay(e) {
         e.stopPropagation();
+        if (noPlay) return;
         if (pv === "loading") return;
         if (pv?.url) {
           if (vidRef.current) vidRef.current.paused ? vidRef.current.play() : vidRef.current.pause();
@@ -385,7 +389,7 @@
             onClick={handlePlay}
             onMouseEnter={()=>setHov(true)}
             onMouseLeave={()=>setHov(false)}
-            style={{position:"relative",paddingTop:"56.25%",background:"var(--bg-card)",cursor:"pointer"}}
+            style={{position:"relative",paddingTop:"56.25%",background:"var(--bg-card)",cursor:noPlay?"default":"pointer"}}
           >
             {/* ── Multi-select checkbox ── */}
             {showCheckbox&&(
@@ -426,7 +430,7 @@
                     <div style={{color:"#f4212e",fontSize:11,textAlign:"center",padding:"0 16px",background:"rgba(0,0,0,.65)",borderRadius:8,padding:"6px 12px"}}>
                       ✗ {pv.error}
                     </div>
-                  ) : (
+                  ) : noPlay ? null : (
                     <div style={{width:52,height:52,borderRadius:"50%",background:"rgba(0,0,0,.72)",
                                   border:"2.5px solid rgba(255,255,255,.9)",display:"flex",alignItems:"center",
                                   justifyContent:"center",transform:hov?"scale(1.1)":"scale(1)",
@@ -474,7 +478,12 @@
           {/* ── Card info row ── */}
           <div style={{padding:"10px 12px",display:"flex",alignItems:"center",gap:9}}>
             <div style={{flex:1,minWidth:0}}>
-              <div style={{fontSize:13,fontWeight:500,color:"var(--text)",lineHeight:1.4,
+              <div
+                onClick={onOpenPage?(e=>{e.stopPropagation();onOpenPage(video);}):undefined}
+                onMouseEnter={onOpenPage?(e=>{e.currentTarget.style.color="#1d9bf0";e.currentTarget.style.textDecoration="underline";}):undefined}
+                onMouseLeave={onOpenPage?(e=>{e.currentTarget.style.color="var(--text)";e.currentTarget.style.textDecoration="none";}):undefined}
+                title={onOpenPage?"Abrir a página do vídeo":undefined}
+                style={{fontSize:13,fontWeight:500,color:"var(--text)",lineHeight:1.4,cursor:onOpenPage?"pointer":"inherit",
                            display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical",overflow:"hidden"}}>
                 {video.title||"X Video"}
               </div>
@@ -1491,6 +1500,122 @@
     // input rather than a native folder picker: the server has no desktop UI
     // of its own to browse from (it may be headless), so the user supplies
     // the mount path directly (e.g. /media/usb on Linux, D:\Videos on Windows).
+    // XHamster "página do vídeo": the clicked video centered and paused (browser
+    // player, from /api/preview — nothing autoplays), a manual download button,
+    // and the site's related videos below in two columns (select / download /
+    // click the title to go one page deeper — no in-card player). `stack` is the
+    // navigation trail; "← Voltar" (and the browser/Android back gesture, see
+    // openXhVideo in App) pops one level.
+    function XhVideoPage({ stack, onBack, onOpen, onDownload, bulkFmt, onBulkFmt, onBulk }) {
+      const cur = stack[stack.length-1];
+      const [info,    setInfo]    = useState(null);   // {video, related}
+      const [err,     setErr]     = useState("");
+      const [pv,      setPv]      = useState("loading"); // "loading" | {url,thumbnail} | {error}
+      const [checked, setChecked] = useState(new Set());
+      const scrollRef = useRef(null);
+      const cache     = useRef({});                   // url -> {info, pv} so "voltar" is instant
+
+      useEffect(()=>{
+        document.body.style.overflow = "hidden";
+        return ()=>{ document.body.style.overflow = ""; };
+      },[]);
+
+      useEffect(()=>{
+        let dead = false;
+        setChecked(new Set());
+        if(scrollRef.current) scrollRef.current.scrollTop = 0;
+        const hit = cache.current[cur.url];
+        if(hit){ setInfo(hit.info); setPv(hit.pv); setErr(""); return; }
+        setInfo(null); setErr(""); setPv("loading");
+        const post = (path)=>fetch(API+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url:cur.url})}).then(r=>r.json());
+        post("/xhamster/video").then(d=>{
+          if(dead) return;
+          if(d.error){ setErr(d.error); return; }
+          setInfo(d); cache.current[cur.url] = {...(cache.current[cur.url]||{}), info:d};
+        }).catch(()=>{ if(!dead) setErr("Erro de conexão."); });
+        post("/preview").then(d=>{
+          if(dead) return;
+          const v = d.error ? {error:d.error} : {url:d.url, thumbnail:d.thumbnail||null};
+          setPv(v); cache.current[cur.url] = {...(cache.current[cur.url]||{}), pv:v};
+        }).catch(()=>{ if(!dead) setPv({error:"Erro de conexão"}); });
+        return ()=>{ dead = true; };
+      },[cur.url]);
+
+      const video   = {...cur, ...(info?.video||{}), url:cur.url};
+      const related = info?.related||[];
+      const poster  = video.thumbnail || pv?.thumbnail || undefined;
+      const toggle  = id=>setChecked(prev=>{const n=new Set(prev);n.has(id)?n.delete(id):n.add(id);return n;});
+
+      return (
+        <div ref={scrollRef} style={{position:"fixed",inset:0,zIndex:400,background:"var(--bg)",overflowY:"auto",paddingBottom:checked.size?84:24}}>
+          <div style={{position:"sticky",top:0,zIndex:5,background:"var(--bg)",borderBottom:"1px solid var(--border)",padding:"10px 16px",display:"flex",alignItems:"center",gap:12}}>
+            <button onClick={onBack}
+              style={{display:"flex",alignItems:"center",gap:6,background:"none",border:"1px solid var(--border-2)",borderRadius:9999,color:"var(--text)",fontSize:13,padding:"6px 14px",cursor:"pointer",fontWeight:600,flexShrink:0}}>
+              ← Voltar
+            </button>
+            <span style={{fontSize:12,color:"var(--text-2)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
+              {stack.length>1?`Página ${stack.length} · `:""}{video.title}
+            </span>
+          </div>
+
+          <div style={{maxWidth:1000,margin:"0 auto",padding:"16px 16px 0"}}>
+            <div style={{position:"relative",width:"100%",aspectRatio:"16/9",background:"#000",borderRadius:12,overflow:"hidden"}}>
+              {pv && pv.url ? (
+                <video key={pv.url} src={pv.url} controls preload="metadata" playsInline poster={poster}
+                  style={{position:"absolute",inset:0,width:"100%",height:"100%",background:"#000"}}/>
+              ) : (
+                <>
+                  {poster&&<img src={poster} alt="" style={{position:"absolute",inset:0,width:"100%",height:"100%",objectFit:"cover",filter:"brightness(.7)"}}/>}
+                  <div style={{position:"absolute",inset:0,display:"flex",alignItems:"center",justifyContent:"center"}}>
+                    {pv==="loading"
+                      ? <Spin size={44} color="#fff"/>
+                      : <div style={{color:"#f4212e",fontSize:12,textAlign:"center",background:"rgba(0,0,0,.7)",borderRadius:8,padding:"8px 14px",maxWidth:"80%"}}>✗ Não foi possível carregar o player ({pv.error}) — o download manual continua disponível.</div>}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div style={{display:"flex",alignItems:"flex-start",gap:12,margin:"14px 0 6px"}}>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontSize:17,fontWeight:700,color:"var(--text)",lineHeight:1.35}}>{video.title}</div>
+                <div style={{fontSize:12,color:"var(--text-2)",marginTop:4}}>
+                  {video.duration>0&&<span>{fmt(video.duration)}</span>}
+                  {video.view_count>0&&<span>{video.duration>0?" · ":""}{fmtV(video.view_count)} views</span>}
+                </div>
+              </div>
+              <button onClick={()=>onDownload(video)}
+                style={{flexShrink:0,display:"flex",alignItems:"center",gap:8,padding:"10px 20px",borderRadius:9999,border:"none",background:"#1d9bf0",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer"}}>
+                <DlI/>Baixar
+              </button>
+            </div>
+
+            {err&&<div style={{background:"rgba(244,33,46,.08)",border:"1px solid rgba(244,33,46,.3)",borderRadius:8,padding:"10px 14px",color:"#f4212e",fontSize:13,margin:"12px 0"}}>{err}</div>}
+
+            <div style={{fontSize:14,fontWeight:700,color:"var(--text)",margin:"22px 0 12px"}}>Vídeos indicados</div>
+            {!info&&!err&&<div style={{display:"flex",justifyContent:"center",padding:24}}><Spin size={26}/></div>}
+            {info&&!related.length&&<div style={{fontSize:13,color:"var(--text-2)"}}>Nenhum vídeo indicado encontrado.</div>}
+            <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:13}}>
+              {related.map(v=>(
+                <VideoCard key={v.id} video={v} noPlay
+                  onOpenPage={onOpen}
+                  onSelect={onDownload}
+                  isChecked={checked.has(v.id)}
+                  onToggleCheck={toggle}/>
+              ))}
+            </div>
+          </div>
+
+          {checked.size>0&&(
+            <BulkActionBar count={checked.size} total={related.length}
+              fmt={bulkFmt} onFmtChange={onBulkFmt}
+              onDownload={()=>{ onBulk(related.filter(v=>checked.has(v.id))); setChecked(new Set()); }}
+              onSelectAll={()=>setChecked(new Set(related.map(v=>v.id)))}
+              onClear={()=>setChecked(new Set())}/>
+          )}
+        </div>
+      );
+    }
+
     // xHamster "Inscrições": the creators/channels the logged-in xHamster account
     // is subscribed to. Needs the account's xhamster.com cookies (pasted once;
     // stored server-side in .xh_cookies.json). Clicking a card opens that
@@ -2059,6 +2184,7 @@
       const [showLink,    setShowLink]    = useState(false);
       const [xhSubs,      setXhSubs]      = useState(null);   // null = not loaded | {has_cookies, creators, error?, diag?}
       const [xhOpenText,  setXhOpenText]  = useState("");
+      const [xhStack,     setXhStack]     = useState([]);   // XHamster video pages, newest last
       const [xhCreatorName,setXhCreatorName]=useState("");
 
       // Easter egg: click the header logo 7× within 2s of the last click.
@@ -2145,6 +2271,24 @@
         setXhCreatorName(name||""); setType("creator"); setQuery(e);
         search({platform:"xhamster", type:"creator", query:e});
       }
+
+      // XHamster video page navigation. Each level also pushes a browser-history
+      // entry, so "← Voltar", the browser back button and the Android back gesture
+      // all do the same thing (pop one level) instead of leaving the app.
+      function openXhVideo(v){
+        if(!v||!v.url) return;
+        setXhStack(st=>[...st,{id:v.id,url:v.url,title:v.title,thumbnail:v.thumbnail,duration:v.duration,view_count:v.view_count}]);
+        try{ window.history.pushState({xhPage:true},""); }catch{}
+      }
+      function xhBack(){
+        if(!xhStack.length) return;
+        try{ window.history.back(); }catch{ setXhStack(st=>st.slice(0,-1)); }
+      }
+      useEffect(()=>{
+        const onPop = ()=>setXhStack(st=>st.length?st.slice(0,-1):st);
+        window.addEventListener("popstate", onPop);
+        return ()=>window.removeEventListener("popstate", onPop);
+      },[]);
 
       function openLinkDownload(url, title) {
         setSelVideo({id:"link:"+url, url, title:title||url, platform:"link"});
@@ -3511,6 +3655,7 @@
                 </div>
                 <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))",gap:13}}>
                   {results.map(v=><VideoCard key={v.id} video={v}
+                    onOpenPage={platform==="xhamster"?openXhVideo:undefined}
                     onSelect={vid=>{setSelVideo(vid);setShowModal(true);}}
                     selected={selVideo?.id===v.id&&showModal}
                     isChecked={checked.has(v.id)}
@@ -3547,6 +3692,7 @@
                 </div>
                 <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))",gap:13}}>
                   {allResults.map((v,i)=><VideoCard key={v._platform+"-"+v.id+"-"+i} video={v}
+                    onOpenPage={v._platform==="xhamster"?openXhVideo:undefined}
                     onSelect={vid=>{setSelVideo(vid);setShowModal(true);}}
                     selected={selVideo?.id===v.id&&showModal}
                     checkKey={v._platform+"-"+v.id}
@@ -3587,6 +3733,13 @@
           {showLink&&(
             <LinkModal onClose={()=>setShowLink(false)}
               onContinue={url=>{ setShowLink(false); openLinkDownload(url); }}/>
+          )}
+
+          {xhStack.length>0&&(
+            <XhVideoPage stack={xhStack} onBack={xhBack} onOpen={openXhVideo}
+              onDownload={vid=>{setSelVideo(vid);setShowModal(true);}}
+              bulkFmt={bulkFmt} onBulkFmt={setBulkFmt}
+              onBulk={vids=>setBulkTasks(vids.map(v=>({url:v.url,title:v.title,uploader:v.uploader,fmt:bulkFmt})))}/>
           )}
 
           {showModal&&selVideo&&(
