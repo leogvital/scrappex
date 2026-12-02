@@ -1037,20 +1037,20 @@ def _scrape_xhamster(query, page=1, sort="relevance", category="straight"):
     return results, None
 
 
-# ── XHamster creators ─────────────────────────────────────────────
-# A creator's own video list, reached through the normal search
+# ── XHamster creators / channels ─────────────────────────────────────────────
+# A creator's (or channel's) own video list, reached through the normal search
 # plumbing: /api/search with platform=xhamster, type="creator", query=<slug or
 # URL> is rewritten to query="creator:<slug>", which _scrape_xhamster hands to
 # _scrape_xhamster_creator. Riding on the query string (instead of a new
 # parameter) keeps /api/search/more, the dedup/empty-streak logic and the search
 # history working for it with no changes of their own.
 _XH_CREATOR_PREFIX = "creator:"
-_XH_ENTITY_RE = r"/(creators)/([A-Za-z0-9._~%-]+)"   # creators only — channels are deliberately not supported
+_XH_ENTITY_RE = r"/(creators|channels)/([A-Za-z0-9._~%-]+)"
 
 
 def _xh_parse_entity(text):
-    """'https://br.xhamster.com/creators/alice-lima/newest/2' | 'creators/alice-lima' |
-    'alice-lima' → ('creators', slug), or (None, None) (channel URLs included)."""
+    """'https://br.xhamster.com/creators/alice-lima/newest/2' | 'alice-lima' |
+    'channels/brazzers' → ('creators'|'channels', slug), or (None, None)."""
     import re
     text = (text or "").strip()
     m = re.search(_XH_ENTITY_RE, "/" + text.lstrip("/"))
@@ -1062,8 +1062,8 @@ def _xh_parse_entity(text):
 
 
 def _scrape_xhamster_creator(entity, page=1, sort="relevance"):
-    """One page of a creator's videos (46 per page, 1-based):
-    /creators/<slug>[/newest][/<page>]. "newest" is the
+    """One page of a creator's/channel's videos (46-48 per page, 1-based).
+    Same URL scheme for both: /<kind>/<slug>[/newest][/<page>]. "newest" is the
     default because the site's default ('rated') ordering only exposes ~11 of the
     ~19 pages of the same creator (confirmed live). Returns (results, error)."""
     import re, json, requests
@@ -1099,10 +1099,12 @@ def _scrape_xhamster_creator(entity, page=1, sort="relevance"):
     except Exception:
         return [], "Erro ao interpretar JSON do XHamster."
 
-    # The paged list lives under trendingVideoSectionComponent — the other lists
-    # on the page (moments, "newest" teaser, popular...) are extras, not the page.
+    # Creators keep the paged list under trendingVideoSectionComponent, channels
+    # under layoutPage.videoListProps (like the home feed) — the other lists on
+    # the page (moments, "newest" teaser, popular...) are extras, not the page.
     items = (
         data.get("trendingVideoSectionComponent", {}).get("videoListProps", {}).get("videoThumbProps")
+        or data.get("layoutPage", {}).get("videoListProps", {}).get("videoThumbProps")
         or []
     )
     results = []
@@ -1187,12 +1189,11 @@ _XH_THUMB_KEYS = ("thumbURL", "thumbUrl", "avatarURL", "avatarUrl", "imageURL", 
 
 
 def _xh_extract_entities(node, only_subscribed, out, depth=0):
-    """Walk a window.initials subtree collecting creator entries: any
-    dict carrying a /creators/<slug> URL plus a name.
+    """Walk a window.initials subtree collecting creator/channel entries: any
+    dict carrying a /creators/<slug> or /channels/<slug> URL plus a name.
     With only_subscribed, require the site's own `subscribed: true` flag (found
     on the dict itself or inside its subscription*-model child) so the "suggested
-    channels" section the page also renders doesn't leak in (channels never match
-    the creators-only URL pattern anyway)."""
+    channels" sections the page also renders don't leak in."""
     import re
     if depth > 14:
         return
@@ -1222,7 +1223,7 @@ def _xh_extract_entities(node, only_subscribed, out, depth=0):
 
 
 def _xh_fetch_subscriptions(cookies):
-    """Returns (creators, error, diag) — creators the account is subscribed to. `diag` is a short description of the page
+    """Returns (creators, error, diag). `diag` is a short description of the page
     structure, only filled when nothing could be extracted from an authorized
     page — the real logged-in markup couldn't be inspected when this was written
     (no account available), so a mismatch needs to be diagnosable from the UI."""
@@ -1240,7 +1241,7 @@ def _xh_fetch_subscriptions(cookies):
         # Fallback: everything inside the subscriptions component itself (entries
         # there are subscribed by definition even if no explicit flag is present).
         _xh_extract_entities(page, False, found)
-    # Other tabs of the same page, if the page links them.
+    # Other tabs of the same page (e.g. creators vs channels), if the page links them.
     try:
         hrefs = []
         for tab in (page.get("headerFiltersTabs", {}).get("tabItems") or []):

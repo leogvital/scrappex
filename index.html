@@ -1491,7 +1491,7 @@
     // input rather than a native folder picker: the server has no desktop UI
     // of its own to browse from (it may be headless), so the user supplies
     // the mount path directly (e.g. /media/usb on Linux, D:\Videos on Windows).
-    // xHamster "Inscrições": the creators the logged-in xHamster account
+    // xHamster "Inscrições": the creators/channels the logged-in xHamster account
     // is subscribed to. Needs the account's xhamster.com cookies (pasted once;
     // stored server-side in .xh_cookies.json). Clicking a card opens that
     // creator's own video list through the normal search flow (type "creator").
@@ -1549,7 +1549,7 @@
                   {c.thumbnail?<img src={c.thumbnail} alt="" referrerPolicy="no-referrer" style={{width:"100%",height:"100%",objectFit:"cover"}} onError={e=>{e.currentTarget.style.display="none";}}/>:"👤"}
                 </div>
                 <span style={{fontSize:12,fontWeight:600,textAlign:"center",wordBreak:"break-word"}}>{c.name}</span>
-                <span style={{fontSize:10,color:"var(--text-2)"}}>criador{c.video_count?` · ${c.video_count} vídeos`:""}</span>
+                <span style={{fontSize:10,color:"var(--text-2)"}}>{c.kind==="channels"?"canal":"criador"}{c.video_count?` · ${c.video_count} vídeos`:""}</span>
               </button>
             ))}
           </div>
@@ -3279,7 +3279,7 @@
               {/* xHamster "Inscrições" / creator view */}
               {platform==="xhamster"&&(type==="subs"||type==="creator")&&(
                 <div style={{marginBottom:14}}>
-                  <label style={{fontSize:11,color:"var(--text-2)",display:"block",marginBottom:5}}>Abrir criador (URL ou nome)</label>
+                  <label style={{fontSize:11,color:"var(--text-2)",display:"block",marginBottom:5}}>Abrir criador ou canal (URL ou nome)</label>
                   <div style={{display:"flex",gap:8,marginBottom:12}}>
                     <input value={xhOpenText} onChange={e=>setXhOpenText(e.target.value)}
                       onKeyDown={e=>e.key==="Enter"&&openXhCreator(xhOpenText)}
