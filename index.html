@@ -532,6 +532,7 @@
       const iv               = useRef(null);
       const taskRef          = useRef(null);  // {taskId, title} when downloading
       const progRef          = useRef(null);  // mirrors prog for use in close handler
+      const serverOnly       = video.platform==="link";
 
       useEffect(()=>{
         (async()=>{
@@ -582,7 +583,10 @@
           setProg(p); progRef.current=p;
           if(p.status==="complete"||p.status==="error"||p.status==="paused"||p.status==="cancelled"){
             clearInterval(iv.current);
-            if(p.status==="complete") window.open(API+"/download/file/"+task_id,"_blank");
+            // Link downloads (incl. Android share) stay on the server only — the
+            // phone shouldn't also get a copy pushed to it; a manual button below
+            // still offers that. Search-result downloads keep the old auto-open.
+            if(p.status==="complete" && !serverOnly) window.open(API+"/download/file/"+task_id,"_blank");
           }
         },700);
       }
@@ -654,7 +658,7 @@
                 <div style={{background:"var(--bg-input)",borderRadius:8,padding:"12px 14px",border:"1px solid var(--border)"}}>
                   <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",fontSize:12,marginBottom:8,gap:8}}>
                     <span style={{color:prog.status==="error"?"#f4212e":prog.status==="complete"?"#00ba7c":prog.status==="paused"?"#f9c22e":prog.status==="cancelled"?"var(--text-2)":"#1d9bf0"}}>
-                      {prog.status==="complete"?"✓ Concluído!":
+                      {prog.status==="complete"?(serverOnly?"✓ Salvo na pasta do servidor":"✓ Concluído!"):
                        prog.status==="error"?"✗ "+prog.error:
                        prog.status==="paused"?"⏸ Pausado":
                        prog.status==="cancelled"?"✗ Cancelado":
@@ -667,6 +671,12 @@
                       )}
                       {(prog.status==="downloading"||prog.status==="paused")&&(
                         <button onClick={cancelDl} title="Cancelar" style={{background:"none",border:"none",color:"var(--text-2)",cursor:"pointer",display:"flex",padding:0}}><CloseI/></button>
+                      )}
+                      {serverOnly&&prog.status==="complete"&&taskRef.current&&(
+                        <button onClick={()=>window.open(API+"/download/file/"+taskRef.current.taskId,"_blank")}
+                          style={{background:"none",border:"none",color:"#1d9bf0",cursor:"pointer",fontSize:12,padding:0,textDecoration:"underline"}}>
+                          Baixar no aparelho
+                        </button>
                       )}
                       <span style={{color:"var(--text-2)"}}>{Math.round(prog.percent||0)}%</span>
                     </div>
