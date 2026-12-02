@@ -233,6 +233,18 @@ Direct HTML page scraping, no headless browser. Two tabs — Home and Search —
 - Sorting (Search only): relevance, newest, views, top rated, longest
 - Duration filter (client-side): short (<10 min), medium (10–30 min), long (>30 min)
 
+### XHamster — Subscriptions and creator pages
+
+A third tab, **👤 Inscrições**, sits next to Home/Busca on the XHamster platform. It does two things: **open any creator or channel** by pasting its URL or name (`https://br.xhamster.com/creators/alice-lima`, `channels/brazzers`, or just `alice-lima`), and **list the creators/channels the logged-in XHamster account is subscribed to**, one click away from that creator's own video list. A creator's list uses the normal results grid, selection, download buttons, "carregar mais" and search history ("xHamster · Criador: alice-lima"); a "← Inscrições" bar goes back.
+
+**How a creator page is scraped**: it rides on the existing search plumbing instead of a parallel code path — `/api/search` with `platform=xhamster`, `type="creator"` rewrites the query to `creator:<slug>`, which `_scrape_xhamster` hands to `_scrape_xhamster_creator()`; because the sentinel lives in the query string, `/api/search/more`, dedup, the empty-streak guard and history all work unchanged. URL scheme (same for creators and channels): `/<creators|channels>/<slug>[/newest][/<page>]`. The video list isn't under the same key everywhere — creators keep the paged list in `window.initials.trendingVideoSectionComponent.videoListProps.videoThumbProps`, channels in `layoutPage.videoListProps` (like the home feed); the page's other lists (moments, a 4-item "newest" teaser, popular) are extras and ignored. **Newest-first is the default on purpose**: the site's default "rated" ordering exposes only ~11 pages of a creator that has ~19 pages newest-first (confirmed live on alice-lima), and page 1 of the default ordering holds 42 items instead of 46 because the newest teaser is split out. Past the last page the site answers `404` with a "popular videos" body — treated as end-of-results (not as results, which would loop), while a 404 on page 1 means the creator doesn't exist.
+
+**Subscriptions need the account's cookies**: the list lives at `/my/subscriptions`, which is per-account. The tab shows a paste box (Cookie-Editor JSON, Netscape `cookies.txt`, or a raw `Cookie:` header; only `xhamster.com` cookies are kept); `POST /api/xhamster/cookies` verifies them against the page's own `isUserAuthorized` flag *before* saving, then stores them in `.xh_cookies.json` next to `app.py` (mode `660`, git-ignored; not `/tmp` — unlike the X cookies it should survive a reboot) and sends them only to `xhamster.com`. "Remover sessão" deletes the file. Wrong/expired cookies show "Sessão do XHamster inválida ou expirada".
+
+**Honest caveat — the subscriptions parser is unverified against a real logged-in page.** It was written without an XHamster account to inspect: logged out, `/my/subscriptions` only exposes a `subscriptionsPageComponent` shell plus a "suggested channels" section whose entries have the shape `{channelName, channelURL, siteLogoURL, subscriptionModel: {subscribed: false}}`. `_xh_extract_entities()` therefore walks the whole payload for any dict with a `/creators/<slug>` or `/channels/<slug>` URL plus a name and keeps those flagged `subscribed: true`, falling back to everything inside `subscriptionsPageComponent` (entries there are subscribed by definition), and also follows the page's own sub-tab links. If it still finds nothing on an authorized page, the UI shows the page's top-level keys under the error so the real shape can be read off a screenshot and the parser fixed (the AGENTS.md "visible debug" approach). The creator pages themselves (everything except the subscription list) were verified live.
+
+Validated with Flask's test client against the live site (creator page 1/2 → 46 videos each, zero overlap; page 99 → empty without error; unknown creator → "não encontrado"; channel pages parse; `/api/search` + `/api/search/more` paginate a creator; cookie parsing for all three formats; fake cookies rejected and *not* saved; extractor unit-tested on synthetic logged-in-shaped data) and Playwright against a scratch copy (tab and paste box render, query/category/sort controls hidden in this mode, a mocked subscription list renders cards, clicking one loads its 46 videos with the "← Inscrições" bar, going back clears the grid, "Abrir" by URL works, no JS errors). Not testable here: the real subscription list, since no XHamster account was available.
+
 ### xFree — Selenium (home and search)
 Scrapes xfree.com (Vue.js/Nuxt SSR) via headless Chrome, for both Home and Search.
 
@@ -455,6 +467,9 @@ Validated with Flask's test client (every private/loopback/link-local/mapped-IPv
 | POST | `/api/search/start` | Start a single-platform search as a background task |
 | POST | `/api/search/start_all` | Start a "buscar em tudo" (all 8 platforms) search as a background task |
 | GET | `/api/search/task/<tid>` | Poll a background search task's status/results |
+| GET | `/api/xhamster/subscriptions` | List the creators/channels the XHamster account is subscribed to (needs saved cookies) |
+| POST | `/api/xhamster/cookies` | Verify and save the XHamster session cookies (`.xh_cookies.json`) |
+| POST | `/api/xhamster/logout` | Delete the saved XHamster session cookies |
 | GET | `/api/history` | List search history/favorites (server-side, SQLite) |
 | POST | `/api/history` | Record a search into history (dedups by platform+type+query+category) |
 | POST | `/api/history/<id>/favorite` | Toggle an entry's favorite flag |

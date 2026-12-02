@@ -967,6 +967,9 @@ def _scrape_xhamster(query, page=1, sort="relevance", category="straight"):
     import re, json, urllib.parse, requests
     from html import unescape
 
+    if query and query.startswith(_XH_CREATOR_PREFIX):
+        return _scrape_xhamster_creator(query[len(_XH_CREATOR_PREFIX):], page=page, sort=sort)
+
     prefix = _XH_CATEGORY_PATH.get(category, "")
 
     if query:
@@ -1032,6 +1035,276 @@ def _scrape_xhamster(query, page=1, sort="relevance", category="straight"):
             results.sort(key=_relevance, reverse=True)
 
     return results, None
+
+
+# ── XHamster creators / channels ─────────────────────────────────────────────
+# A creator's (or channel's) own video list, reached through the normal search
+# plumbing: /api/search with platform=xhamster, type="creator", query=<slug or
+# URL> is rewritten to query="creator:<slug>", which _scrape_xhamster hands to
+# _scrape_xhamster_creator. Riding on the query string (instead of a new
+# parameter) keeps /api/search/more, the dedup/empty-streak logic and the search
+# history working for it with no changes of their own.
+_XH_CREATOR_PREFIX = "creator:"
+_XH_ENTITY_RE = r"/(creators|channels)/([A-Za-z0-9._~%-]+)"
+
+
+def _xh_parse_entity(text):
+    """'https://br.xhamster.com/creators/alice-lima/newest/2' | 'alice-lima' |
+    'channels/brazzers' → ('creators'|'channels', slug), or (None, None)."""
+    import re
+    text = (text or "").strip()
+    m = re.search(_XH_ENTITY_RE, "/" + text.lstrip("/"))
+    if m:
+        return m.group(1), m.group(2)
+    if re.fullmatch(r"[A-Za-z0-9._~%-]+", text):
+        return "creators", text
+    return None, None
+
+
+def _scrape_xhamster_creator(entity, page=1, sort="relevance"):
+    """One page of a creator's/channel's videos (46-48 per page, 1-based).
+    Same URL scheme for both: /<kind>/<slug>[/newest][/<page>]. "newest" is the
+    default because the site's default ('rated') ordering only exposes ~11 of the
+    ~19 pages of the same creator (confirmed live). Returns (results, error)."""
+    import re, json, requests
+    from html import unescape
+
+    kind, slug = _xh_parse_entity(entity)
+    if not slug:
+        return [], "Criador inválido — informe a URL do perfil ou o nome (ex: alice-lima)."
+    url = f"https://xhamster.com/{kind}/{slug}"
+    if sort in ("relevance", "newest", ""):
+        url += "/newest"
+    if page > 1:
+        url += f"/{page}"
+    try:
+        r = requests.get(url, headers=_SITE_HEADERS, timeout=20)
+    except Exception as ex:
+        return [], f"Erro ao acessar XHamster: {ex}"
+    if r.status_code == 404:
+        # Past the last page the site answers 404 (with a "popular videos" page
+        # body that must not be mistaken for results). On page 1 it means the
+        # creator doesn't exist.
+        return [], (None if page > 1 else "Criador não encontrado no XHamster.")
+    try:
+        r.raise_for_status()
+    except Exception as ex:
+        return [], f"Erro ao acessar XHamster: {ex}"
+
+    m = re.search(r"window\.initials\s*=\s*(\{.+?\});\s*</script>", r.text, re.DOTALL)
+    if not m:
+        return [], "Não foi possível extrair dados do XHamster."
+    try:
+        data = json.loads(m.group(1))
+    except Exception:
+        return [], "Erro ao interpretar JSON do XHamster."
+
+    # Creators keep the paged list under trendingVideoSectionComponent, channels
+    # under layoutPage.videoListProps (like the home feed) — the other lists on
+    # the page (moments, "newest" teaser, popular...) are extras, not the page.
+    items = (
+        data.get("trendingVideoSectionComponent", {}).get("videoListProps", {}).get("videoThumbProps")
+        or data.get("layoutPage", {}).get("videoListProps", {}).get("videoThumbProps")
+        or []
+    )
+    results = []
+    for e in items:
+        vid_url = e.get("pageURL", "")
+        if not vid_url:
+            continue
+        results.append({
+            "id":          str(e.get("id", "")),
+            "url":         vid_url,
+            "title":       unescape(e.get("title") or "Vídeo"),
+            "uploader":    "",
+            "uploader_id": "",
+            "duration":    int(e.get("duration") or 0),
+            "thumbnail":   e.get("imageURL") or e.get("thumbURL") or "",
+            "view_count":  int(e.get("views") or 0),
+            "like_count":  0,
+        })
+    return results, None
+
+
+# ── XHamster account (needed only for the "Inscrições" list) ─────────────────
+# The subscriptions page is per-account, so it needs the user's xhamster.com
+# session cookies — pasted once in the UI, kept in a 0600 file next to app.py
+# (not /tmp: it should survive a reboot) and never sent anywhere but xhamster.com.
+_XH_COOKIES_FILE = os.path.join(
+    os.path.abspath(os.path.dirname(os.path.realpath(__file__))), ".xh_cookies.json"
+)
+
+
+def _xh_load_cookies():
+    try:
+        with open(_XH_COOKIES_FILE) as f:
+            c = json.load(f)
+        return c if isinstance(c, dict) else {}
+    except Exception:
+        return {}
+
+
+def _xh_parse_cookies_text(text):
+    """Accepts a Cookie-Editor-style JSON array, a Netscape cookies.txt, or a raw
+    'name=value; name2=value2' header string. Returns {name: value} for
+    xhamster.com only (cookies of other domains in a pasted export are dropped)."""
+    text = (text or "").strip()
+    out = {}
+    if text.startswith("["):
+        try:
+            for c in json.loads(text):
+                dom = (c.get("domain") or "xhamster.com")
+                if "xhamster" in dom and c.get("name") and c.get("value") is not None:
+                    out[c["name"]] = str(c["value"])
+        except Exception:
+            return {}
+        return out
+    if "\t" in text:
+        for line in text.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 7 and "xhamster" in parts[0] and not line.startswith("# "):
+                out[parts[5]] = parts[6].strip()
+        return out
+    for piece in text.replace("\n", ";").split(";"):
+        if "=" in piece:
+            k, v = piece.split("=", 1)
+            if k.strip():
+                out[k.strip()] = v.strip()
+    return out
+
+
+def _xh_get_initials(url, cookies):
+    import re, requests
+    r = requests.get(url, headers=_SITE_HEADERS, cookies=cookies, timeout=20)
+    r.raise_for_status()
+    m = re.search(r"window\.initials\s*=\s*(\{.+?\});\s*</script>", r.text, re.DOTALL)
+    if not m:
+        raise ValueError("window.initials não encontrado")
+    return json.loads(m.group(1))
+
+
+_XH_NAME_KEYS = ("name", "title", "channelName", "pornstarName", "modelName", "userName", "displayName")
+_XH_URL_KEYS = ("pageURL", "pageUrl", "url", "link", "href", "channelURL", "profileURL", "profileUrl")
+_XH_THUMB_KEYS = ("thumbURL", "thumbUrl", "avatarURL", "avatarUrl", "imageURL", "imageUrl", "siteLogoURL", "avatar")
+
+
+def _xh_extract_entities(node, only_subscribed, out, depth=0):
+    """Walk a window.initials subtree collecting creator/channel entries: any
+    dict carrying a /creators/<slug> or /channels/<slug> URL plus a name.
+    With only_subscribed, require the site's own `subscribed: true` flag (found
+    on the dict itself or inside its subscription*-model child) so the "suggested
+    channels" sections the page also renders don't leak in."""
+    import re
+    if depth > 14:
+        return
+    if isinstance(node, dict):
+        url = next((node[k] for k in _XH_URL_KEYS if isinstance(node.get(k), str)
+                    and re.search(_XH_ENTITY_RE + r"/?$", node[k].split("?")[0])), None)
+        name = next((node[k] for k in _XH_NAME_KEYS if isinstance(node.get(k), str) and node[k].strip()), None)
+        if url and name:
+            flag = node.get("subscribed")
+            for k, v in node.items():
+                if isinstance(v, dict) and "subscri" in k.lower() and "subscribed" in v:
+                    flag = v["subscribed"]
+            if not only_subscribed or flag is True:
+                kind, slug = _xh_parse_entity(url)
+                if slug:
+                    thumb = next((node[k] for k in _XH_THUMB_KEYS if isinstance(node.get(k), str) and node[k]), "")
+                    out.setdefault((kind, slug), {
+                        "kind": kind, "slug": slug, "name": name.strip(), "url": url,
+                        "thumbnail": thumb,
+                        "video_count": int(node.get("videoCount") or node.get("videosCount") or 0),
+                    })
+        for v in node.values():
+            _xh_extract_entities(v, only_subscribed, out, depth + 1)
+    elif isinstance(node, list):
+        for v in node:
+            _xh_extract_entities(v, only_subscribed, out, depth + 1)
+
+
+def _xh_fetch_subscriptions(cookies):
+    """Returns (creators, error, diag). `diag` is a short description of the page
+    structure, only filled when nothing could be extracted from an authorized
+    page — the real logged-in markup couldn't be inspected when this was written
+    (no account available), so a mismatch needs to be diagnosable from the UI."""
+    try:
+        data = _xh_get_initials("https://xhamster.com/my/subscriptions", cookies)
+    except Exception as ex:
+        return [], f"Erro ao acessar a página de inscrições do XHamster: {ex}", None
+    page = data.get("subscriptionsPageComponent") or {}
+    if not page.get("isUserAuthorized"):
+        return [], "Sessão do XHamster inválida ou expirada — cole os cookies de novo.", None
+
+    found = {}
+    _xh_extract_entities(data, True, found)
+    if not found:
+        # Fallback: everything inside the subscriptions component itself (entries
+        # there are subscribed by definition even if no explicit flag is present).
+        _xh_extract_entities(page, False, found)
+    # Other tabs of the same page (e.g. creators vs channels), if the page links them.
+    try:
+        hrefs = []
+        for tab in (page.get("headerFiltersTabs", {}).get("tabItems") or []):
+            h = (tab.get("link") or {}).get("href") if isinstance(tab, dict) else None
+            if h and "subscriptions" in h and h not in hrefs:
+                hrefs.append(h)
+        for h in hrefs[:5]:
+            if not h.startswith("http"):
+                h = "https://xhamster.com" + h
+            if h.split("?")[0].rstrip("/") == "https://xhamster.com/my/subscriptions":
+                continue
+            try:
+                sub = _xh_get_initials(h, cookies)
+            except Exception:
+                continue
+            n = {}
+            _xh_extract_entities(sub, True, n)
+            if not n:
+                _xh_extract_entities(sub.get("subscriptionsPageComponent") or {}, False, n)
+            for k, v in n.items():
+                found.setdefault(k, v)
+    except Exception:
+        pass
+
+    creators = sorted(found.values(), key=lambda e: e["name"].lower())
+    if creators:
+        return creators, None, None
+    diag = "chaves: " + ", ".join(list(data.keys())[:12]) + " | subscriptionsPageComponent: " + ", ".join(list(page.keys())[:12])
+    return [], "Nenhuma inscrição encontrada nessa conta.", diag
+
+
+@app.route("/api/xhamster/subscriptions")
+def xhamster_subscriptions():
+    cookies = _xh_load_cookies()
+    if not cookies:
+        return jsonify({"has_cookies": False, "creators": []})
+    creators, err, diag = _xh_fetch_subscriptions(cookies)
+    return jsonify({"has_cookies": True, "creators": creators, "error": err, "diag": diag})
+
+
+@app.route("/api/xhamster/cookies", methods=["POST"])
+def xhamster_save_cookies():
+    cookies = _xh_parse_cookies_text((request.json or {}).get("cookies", ""))
+    if not cookies:
+        return jsonify({"success": False, "error": "Nenhum cookie do xhamster.com encontrado no texto colado."})
+    # Verify before keeping: the subscriptions page reports isUserAuthorized.
+    creators, err, diag = _xh_fetch_subscriptions(cookies)
+    if err and "inválida ou expirada" in err:
+        return jsonify({"success": False, "error": err})
+    fd = os.open(_XH_COOKIES_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o660)
+    with os.fdopen(fd, "w") as f:
+        json.dump(cookies, f)
+    return jsonify({"success": True, "message": f"{len(cookies)} cookies salvos.", "count": len(creators)})
+
+
+@app.route("/api/xhamster/logout", methods=["POST"])
+def xhamster_logout():
+    try:
+        os.remove(_XH_COOKIES_FILE)
+    except FileNotFoundError:
+        pass
+    return jsonify({"success": True})
+
 
 
 def _scrape_xvideos(query, page=0, sort="relevance", category="straight"):
@@ -3565,6 +3838,8 @@ def search():
         sort     = d.get("sort", "relevance")
         duration = d.get("duration", "any")
         category = d.get("category", "straight")
+        if platform == "xhamster" and t == "creator":
+            q = _XH_CREATOR_PREFIX + q   # → _scrape_xhamster_creator (see there)
         # XHamster/Pornhub start at page 1; XVideos starts at page 0
         first_page = 0 if platform == "xvideos" else 1
         sid = str(uuid.uuid4())[:12]

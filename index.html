@@ -1491,6 +1491,72 @@
     // input rather than a native folder picker: the server has no desktop UI
     // of its own to browse from (it may be headless), so the user supplies
     // the mount path directly (e.g. /media/usb on Linux, D:\Videos on Windows).
+    // xHamster "Inscrições": the creators/channels the logged-in xHamster account
+    // is subscribed to. Needs the account's xhamster.com cookies (pasted once;
+    // stored server-side in .xh_cookies.json). Clicking a card opens that
+    // creator's own video list through the normal search flow (type "creator").
+    function XhSubsPanel({ subs, onReload, onOpen, onSaveCookies, onLogout }) {
+      const [text, setText] = useState("");
+      const [msg,  setMsg]  = useState("");
+      const [busy, setBusy] = useState(false);
+
+      async function save(){
+        if(!text.trim()||busy) return;
+        setBusy(true); setMsg("");
+        const d = await onSaveCookies(text.trim());
+        setBusy(false);
+        if(d && d.success) setText(""); else setMsg((d&&d.error)||"Erro ao salvar.");
+      }
+
+      const box = {padding:"12px 14px",background:"rgba(29,155,240,.06)",border:"1px solid rgba(29,155,240,.2)",borderRadius:10,fontSize:12,color:"var(--text-2)",lineHeight:1.6};
+      if(subs===null) return <div style={{display:"flex",justifyContent:"center",padding:20}}><Spin size={22}/></div>;
+
+      if(!subs.has_cookies) return (
+        <div style={box}>
+          <div style={{marginBottom:8}}>👤 Pra listar as suas inscrições, o app precisa da sua sessão do <strong style={{color:"var(--text-3)"}}>xhamster.com</strong>. Entre no site no seu navegador, exporte os cookies (extensão <em>Cookie-Editor</em> → Export → JSON) ou copie o header <code>Cookie</code> do DevTools, e cole aqui. Ficam só neste servidor.</div>
+          <textarea value={text} onChange={e=>{setText(e.target.value);setMsg("");}} rows={4} spellCheck={false}
+            placeholder='[{"name":"…","value":"…","domain":".xhamster.com"}, …]  ou  nome=valor; nome2=valor2'
+            style={{width:"100%",padding:"10px 12px",background:"var(--bg-input)",border:"1px solid var(--border)",borderRadius:8,color:"var(--text)",fontSize:12,fontFamily:"monospace",boxSizing:"border-box",marginBottom:8,resize:"vertical"}}/>
+          {msg&&<div style={{color:"#f4212e",marginBottom:8}}>{msg}</div>}
+          <button onClick={save} disabled={busy||!text.trim()}
+            style={{padding:"8px 18px",borderRadius:9999,border:"none",background:(busy||!text.trim())?"var(--border)":"#1d9bf0",color:(busy||!text.trim())?"var(--text-2)":"#fff",fontSize:13,fontWeight:700,cursor:(busy||!text.trim())?"not-allowed":"pointer"}}>
+            {busy?"Verificando…":"Salvar e listar inscrições"}
+          </button>
+        </div>
+      );
+
+      const list = subs.creators||[];
+      return (
+        <div>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10,gap:8}}>
+            <span style={{fontSize:12,color:"var(--text-2)"}}>{list.length} inscrição(ões)</span>
+            <span style={{display:"flex",gap:12}}>
+              <button onClick={onReload} style={{background:"none",border:"none",color:"#1d9bf0",cursor:"pointer",fontSize:12,padding:0}}>↻ Atualizar</button>
+              <button onClick={onLogout} style={{background:"none",border:"none",color:"var(--text-2)",cursor:"pointer",fontSize:12,padding:0}}>Remover sessão</button>
+            </span>
+          </div>
+          {subs.error&&(
+            <div style={{...box,borderColor:"rgba(244,33,46,.3)",background:"rgba(244,33,46,.06)",color:"#f4212e",marginBottom:10}}>
+              {subs.error}
+              {subs.diag&&<div style={{marginTop:6,fontFamily:"monospace",fontSize:11,color:"var(--text-2)",wordBreak:"break-all"}}>{subs.diag}</div>}
+            </div>
+          )}
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(130px,1fr))",gap:10}}>
+            {list.map(c=>(
+              <button key={c.kind+"/"+c.slug} onClick={()=>onOpen(c.kind+"/"+c.slug, c.name)}
+                style={{display:"flex",flexDirection:"column",alignItems:"center",gap:6,padding:"12px 8px",background:"var(--bg-input)",border:"1px solid var(--border)",borderRadius:10,cursor:"pointer",color:"var(--text)"}}>
+                <div style={{width:56,height:56,borderRadius:"50%",background:"var(--border)",overflow:"hidden",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22}}>
+                  {c.thumbnail?<img src={c.thumbnail} alt="" referrerPolicy="no-referrer" style={{width:"100%",height:"100%",objectFit:"cover"}} onError={e=>{e.currentTarget.style.display="none";}}/>:"👤"}
+                </div>
+                <span style={{fontSize:12,fontWeight:600,textAlign:"center",wordBreak:"break-word"}}>{c.name}</span>
+                <span style={{fontSize:10,color:"var(--text-2)"}}>{c.kind==="channels"?"canal":"criador"}{c.video_count?` · ${c.video_count} vídeos`:""}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
     // "Baixar por link" — paste any video-page URL (anything yt-dlp supports,
     // not just the platforms with a scraper here) and go straight to the
     // regular FormatModal. Also what Android's Share sheet lands on (see the
@@ -1991,6 +2057,9 @@
       const [searchHistory, setSearchHistory] = useState([]);
       const [showHistory, setShowHistory] = useState(false);
       const [showLink,    setShowLink]    = useState(false);
+      const [xhSubs,      setXhSubs]      = useState(null);   // null = not loaded | {has_cookies, creators, error?, diag?}
+      const [xhOpenText,  setXhOpenText]  = useState("");
+      const [xhCreatorName,setXhCreatorName]=useState("");
 
       // Easter egg: click the header logo 7× within 2s of the last click.
       const [showEgg, setShowEgg] = useState(false);
@@ -2016,6 +2085,7 @@
           const t = xTypeNames[h.type] || h.type;
           return h.query ? `${p} · ${t}: ${h.query}` : `${p} · ${t}`;
         }
+        if (h.type === "creator") return `${p} · Criador: ${h.query}`;
         const cat  = h.category ? (categoryNames[h.category] || h.category) : null;
         const base = h.type === "home" ? "Home" : (h.query ? `Busca: ${h.query}` : "Busca");
         return cat ? `${p} · ${cat} · ${base}` : `${p} · ${base}`;
@@ -2049,6 +2119,33 @@
         } catch {}
       }
 
+      async function loadXhSubs(){
+        setXhSubs(null);
+        try{ setXhSubs(await (await fetch(API+"/xhamster/subscriptions")).json()); }
+        catch{ setXhSubs({has_cookies:true,creators:[],error:"Erro de conexão."}); }
+      }
+      async function saveXhCookies(text){
+        try{
+          const d = await (await fetch(API+"/xhamster/cookies",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cookies:text})})).json();
+          if(d.success) loadXhSubs();
+          return d;
+        }catch{ return {success:false,error:"Erro de conexão."}; }
+      }
+      async function logoutXh(){
+        try{ await fetch(API+"/xhamster/logout",{method:"POST"}); }catch{}
+        setXhSubs({has_cookies:false,creators:[]});
+      }
+      function clearXhView(){ setResults([]); setHasMore(false); setSearchId(null); setErr(""); clearChecked(); }
+      function showXhSubs(){
+        setType("subs"); setQuery(""); clearXhView();
+        if(xhSubs===null) loadXhSubs();
+      }
+      function openXhCreator(entity, name){
+        const e=(entity||"").trim(); if(!e) return;
+        setXhCreatorName(name||""); setType("creator"); setQuery(e);
+        search({platform:"xhamster", type:"creator", query:e});
+      }
+
       function openLinkDownload(url, title) {
         setSelVideo({id:"link:"+url, url, title:title||url, platform:"link"});
         setShowModal(true);
@@ -2079,6 +2176,7 @@
         setPlatform(h.platform);
         setType(h.type);
         setQuery(h.query||"");
+        if (h.type==="creator") setXhCreatorName("");
         if (h.platform==="xfree")   setXfCategory(h.category||"straight");
         if (h.platform==="pornhub") setPhCategory(h.category||"straight");
         if (h.platform==="xnxx")    setXnCategory(h.category||"straight");
@@ -2360,7 +2458,7 @@
                         ? {query:(eType==="home"?"":eQuery.trim()),platform:ePlatform,type:eType,category:eCategory,count}
                         : (ePlatform==="youjizz"||ePlatform==="nuvid"||ePlatform==="hellporno")
                           ? {query:(eType==="home"?"":eQuery.trim()),platform:ePlatform,type:eType,count}
-                          : {query:(eType==="home"?"":eQuery.trim()),platform:ePlatform,type:eType,sort:siteSort,duration:siteDuration,category:eCategory,count};
+                          : {query:(eType==="home"?"":eQuery.trim()),platform:ePlatform,type:eType,sort:(eType==="creator"?"newest":siteSort),duration:(eType==="creator"?"any":siteDuration),category:eCategory,count};
           const r=await fetch(API+"/search/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
           const {task_id}=await r.json();
           const meta = {platform:ePlatform, type:eType, query:eQuery.trim(), category:eCategory};
@@ -3155,23 +3253,57 @@
                 </div>
               )}
 
-              {/* xHamster/XVideos: mode tabs (Home / Busca) */}
+              {/* xHamster/XVideos: mode tabs (Home / Busca) — xHamster also gets "Inscrições" */}
               {(platform==="xhamster"||platform==="xvideos")&&(
                 <div className="tabsbar" style={{display:"flex",gap:5,marginBottom:16,background:"var(--bg-input)",padding:4,borderRadius:10,border:"1px solid var(--border)"}}>
-                  {[{id:"home",label:"🏠 Home"},{id:"search",label:"🔍 Busca"}].map(t=>(
-                    <button key={t.id} onClick={()=>setType(t.id)}
+                  {[{id:"home",label:"🏠 Home"},{id:"search",label:"🔍 Busca"},...(platform==="xhamster"?[{id:"subs",label:"👤 Inscrições"}]:[])].map(t=>{
+                    const active = type===t.id || (t.id==="subs"&&type==="creator");
+                    return (
+                    <button key={t.id}
+                      onClick={()=>{
+                        if(t.id==="subs"){ showXhSubs(); return; }
+                        if(type==="subs"||type==="creator"){ setQuery(""); clearXhView(); }
+                        setType(t.id);
+                      }}
                       style={{flex:1,padding:"8px 4px",borderRadius:8,border:"none",
-                        background:type===t.id?"rgba(29,155,240,.15)":"transparent",
-                        color:type===t.id?"#1d9bf0":"var(--text-2)",fontSize:12,fontWeight:type===t.id?700:400,
-                        cursor:"pointer",transition:"all .15s",outline:type===t.id?"1px solid rgba(29,155,240,.3)":"none"}}>
+                        background:active?"rgba(29,155,240,.15)":"transparent",
+                        color:active?"#1d9bf0":"var(--text-2)",fontSize:12,fontWeight:active?700:400,
+                        cursor:"pointer",transition:"all .15s",outline:active?"1px solid rgba(29,155,240,.3)":"none"}}>
                       {t.label}
                     </button>
-                  ))}
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* xHamster "Inscrições" / creator view */}
+              {platform==="xhamster"&&(type==="subs"||type==="creator")&&(
+                <div style={{marginBottom:14}}>
+                  <label style={{fontSize:11,color:"var(--text-2)",display:"block",marginBottom:5}}>Abrir criador ou canal (URL ou nome)</label>
+                  <div style={{display:"flex",gap:8,marginBottom:12}}>
+                    <input value={xhOpenText} onChange={e=>setXhOpenText(e.target.value)}
+                      onKeyDown={e=>e.key==="Enter"&&openXhCreator(xhOpenText)}
+                      placeholder="https://xhamster.com/creators/alice-lima" spellCheck={false} autoCapitalize="off"
+                      style={{flex:1,minWidth:0,padding:"10px 12px",background:"var(--bg-input)",border:"1px solid var(--border)",borderRadius:8,color:"var(--text)",fontSize:13,fontFamily:"monospace"}}/>
+                    <button onClick={()=>openXhCreator(xhOpenText)} disabled={!xhOpenText.trim()||searching}
+                      style={{padding:"0 16px",borderRadius:8,border:"none",background:(!xhOpenText.trim()||searching)?"var(--border)":"#1d9bf0",color:(!xhOpenText.trim()||searching)?"var(--text-2)":"#fff",fontSize:13,fontWeight:700,cursor:(!xhOpenText.trim()||searching)?"not-allowed":"pointer"}}>
+                      Abrir
+                    </button>
+                  </div>
+                  {type==="creator"&&(
+                    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"10px 14px",background:"rgba(29,155,240,.06)",border:"1px solid rgba(29,155,240,.2)",borderRadius:10,fontSize:13,color:"var(--text-2)"}}>
+                      <span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>👤 Vídeos de <strong style={{color:"var(--text-3)"}}>{xhCreatorName||query}</strong></span>
+                      <button onClick={showXhSubs} style={{background:"none",border:"none",color:"#1d9bf0",cursor:"pointer",fontSize:12,flexShrink:0,padding:0}}>← Inscrições</button>
+                    </div>
+                  )}
+                  {type==="subs"&&(
+                    <XhSubsPanel subs={xhSubs} onReload={loadXhSubs} onOpen={openXhCreator} onSaveCookies={saveXhCookies} onLogout={logoutXh}/>
+                  )}
                 </div>
               )}
 
               {/* xHamster/XVideos: category filter (Heterossexual / Gay / Trans) — aplica-se a Home e Busca */}
-              {(platform==="xhamster"||platform==="xvideos")&&(
+              {(platform==="xvideos"||(platform==="xhamster"&&type!=="subs"&&type!=="creator"))&&(
                 <div style={{marginBottom:14}}>
                   <label style={{fontSize:11,color:"var(--text-2)",display:"block",marginBottom:5}}>Categoria</label>
                   <select value={siteCategory} onChange={e=>setSiteCategory(e.target.value)}
@@ -3190,7 +3322,7 @@
               )}
 
               {/* Query input — hidden while any platform's Home tab is active */}
-              {!(platform==="x"&&isHomeFeed)&&!(platform!=="x"&&type==="home")&&(
+              {!(platform==="x"&&isHomeFeed)&&!(platform!=="x"&&type==="home")&&!(platform==="xhamster"&&(type==="subs"||type==="creator"))&&(
                 <div style={{position:"relative",marginBottom:14}}>
                   <div style={{position:"absolute",left:13,top:"50%",transform:"translateY(-50%)",color:"var(--text-2)"}}><SrchI/></div>
                   <input value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.key==="Enter"&&search()}
@@ -3288,7 +3420,7 @@
                   `platform!=="x"&&platform!=="xfree"`, which let it through for those
                   three too and duplicated "Ordenar por"/"Duração" on screen for XNXX and
                   TNAFlix specifically) */}
-              {(platform==="xhamster"||platform==="xvideos")&&(
+              {(platform==="xvideos"||(platform==="xhamster"&&type!=="subs"&&type!=="creator"))&&(
                 <div style={{display:"flex",gap:10,marginBottom:14}}>
                   <div style={{flex:1}}>
                     <label style={{fontSize:11,color:"var(--text-2)",display:"block",marginBottom:5}}>Ordenar por</label>
@@ -3318,6 +3450,7 @@
 
               {/* Search button */}
               {(()=>{
+                if(platform==="xhamster"&&(type==="subs"||type==="creator")) return null;
                 const needQuery = platform==="x" ? (type!=="home" && type!=="following") : type!=="home";
                 const disabled  = searching||(needQuery&&!query.trim());
                 const btnLabel  = platform==="x"&&type==="home"        ? "Carregar Para Você"

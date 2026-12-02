@@ -25,3 +25,6 @@ search_history.db
 # SO
 .DS_Store
 Thumbs.db
+
+# Cookies de sessão do XHamster (credenciais — nunca versionar)
+.xh_cookies.json
