@@ -1512,8 +1512,16 @@
       const [err,     setErr]     = useState("");
       const [pv,      setPv]      = useState("loading"); // "loading" | {url,thumbnail} | {error}
       const [checked, setChecked] = useState(new Set());
-      const scrollRef = useRef(null);
-      const cache     = useRef({});                   // url -> {info, pv} so "voltar" is instant
+      const [related, setRelated] = useState([]);       // grows as more batches are loaded
+      const [paging,  setPaging]  = useState(null);     // {video_id, params, max_pages, next_page, has_more}
+      const [loadingMore, setLoadingMore] = useState(false);
+      const [moreErr, setMoreErr] = useState("");
+      const scrollRef   = useRef(null);
+      const sentinelRef = useRef(null);
+      const cache       = useRef({});                   // url -> {info, pv, related, paging} so "voltar" is instant
+      const lastLoad    = useRef(0);
+      const curUrlRef   = useRef(cur.url);
+      curUrlRef.current = cur.url;
 
       useEffect(()=>{
         document.body.style.overflow = "hidden";
@@ -1524,14 +1532,23 @@
         let dead = false;
         setChecked(new Set());
         if(scrollRef.current) scrollRef.current.scrollTop = 0;
+        setMoreErr(""); setLoadingMore(false);
         const hit = cache.current[cur.url];
-        if(hit){ setInfo(hit.info); setPv(hit.pv); setErr(""); return; }
-        setInfo(null); setErr(""); setPv("loading");
+        if(hit && hit.info){
+          setInfo(hit.info); setPv(hit.pv||"loading"); setErr("");
+          setRelated(hit.related||hit.info.related||[]); setPaging(hit.paging||null);
+          if(!hit.pv){ /* player URL still being resolved when we left — fall through to resolve it again */ }
+          else return;
+        } else {
+          setInfo(null); setErr(""); setPv("loading"); setRelated([]); setPaging(null);
+        }
         const post = (path)=>fetch(API+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url:cur.url})}).then(r=>r.json());
-        post("/xhamster/video").then(d=>{
+        if(!(hit && hit.info)) post("/xhamster/video").then(d=>{
           if(dead) return;
           if(d.error){ setErr(d.error); return; }
-          setInfo(d); cache.current[cur.url] = {...(cache.current[cur.url]||{}), info:d};
+          const pg = d.related_paging ? {...d.related_paging, has_more: d.related_paging.next_page <= d.related_paging.max_pages} : null;
+          setInfo(d); setRelated(d.related||[]); setPaging(pg);
+          cache.current[cur.url] = {...(cache.current[cur.url]||{}), info:d, related:d.related||[], paging:pg};
         }).catch(()=>{ if(!dead) setErr("Erro de conexão."); });
         post("/preview").then(d=>{
           if(dead) return;
@@ -1541,8 +1558,50 @@
         return ()=>{ dead = true; };
       },[cur.url]);
 
+      // Next batch of related videos — the site's own paging API, proxied by
+      // /api/xhamster/related. Dedups against what's already listed (page 1 of
+      // the API overlaps the embedded batch) and gives up after two batches in a
+      // row add nothing new, so a misbehaving page can't loop forever.
+      async function loadMore(){
+        if(!paging||!paging.has_more||loadingMore) return;
+        const url = cur.url, seen = new Set(related.map(v=>v.id));
+        setLoadingMore(true); setMoreErr(""); lastLoad.current = Date.now();
+        try{
+          const r = await fetch(API+"/xhamster/related",{method:"POST",headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({video_id:paging.video_id,page:paging.next_page,params:paging.params})});
+          const d = await r.json();
+          if(curUrlRef.current!==url) return;            // navigated away meanwhile
+          if(d.error){ setMoreErr(d.error); setLoadingMore(false); return; }
+          const fresh = (d.related||[]).filter(v=>!seen.has(v.id));
+          const streak = fresh.length ? 0 : (paging.empty_streak||0)+1;
+          const np = {...paging, next_page: paging.next_page+1, empty_streak: streak,
+                      has_more: !!d.has_more && streak<2};
+          const all = [...related, ...fresh];
+          setRelated(all); setPaging(np);
+          cache.current[url] = {...(cache.current[url]||{}), related:all, paging:np};
+        }catch{ if(curUrlRef.current===url) setMoreErr("Erro de conexão."); }
+        if(curUrlRef.current===url) setLoadingMore(false);
+      }
+      const loadMoreRef = useRef(loadMore); loadMoreRef.current = loadMore;
+
+      // Infinite scroll inside the page's own scroll container. Re-armed after
+      // every load (the effect re-runs when `related`/`loadingMore` change), with
+      // a 1.2s minimum gap between loads — an observer that re-fires the instant
+      // it's re-attached would otherwise chain pages back to back.
+      useEffect(()=>{
+        const el = sentinelRef.current, root = scrollRef.current;
+        if(!el||!root||!paging||!paging.has_more||loadingMore||moreErr) return;
+        let timer = null;
+        const io = new IntersectionObserver(es=>{
+          if(!es.some(e=>e.isIntersecting)) return;
+          const wait = Math.max(0, 1200-(Date.now()-lastLoad.current));
+          clearTimeout(timer); timer = setTimeout(()=>loadMoreRef.current(), wait);
+        },{root, rootMargin:"500px"});
+        io.observe(el);
+        return ()=>{ io.disconnect(); clearTimeout(timer); };
+      },[related.length, paging?.has_more, loadingMore, moreErr, cur.url]);
+
       const video   = {...cur, ...(info?.video||{}), url:cur.url};
-      const related = info?.related||[];
       const poster  = video.thumbnail || pv?.thumbnail || undefined;
       const toggle  = id=>setChecked(prev=>{const n=new Set(prev);n.has(id)?n.delete(id):n.add(id);return n;});
 
@@ -1591,7 +1650,7 @@
 
             {err&&<div style={{background:"rgba(244,33,46,.08)",border:"1px solid rgba(244,33,46,.3)",borderRadius:8,padding:"10px 14px",color:"#f4212e",fontSize:13,margin:"12px 0"}}>{err}</div>}
 
-            <div style={{fontSize:14,fontWeight:700,color:"var(--text)",margin:"22px 0 12px"}}>Vídeos indicados</div>
+            <div style={{fontSize:14,fontWeight:700,color:"var(--text)",margin:"22px 0 12px"}}>Vídeos indicados{related.length>0?` (${related.length})`:""}</div>
             {!info&&!err&&<div style={{display:"flex",justifyContent:"center",padding:24}}><Spin size={26}/></div>}
             {info&&!related.length&&<div style={{fontSize:13,color:"var(--text-2)"}}>Nenhum vídeo indicado encontrado.</div>}
             <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:13}}>
@@ -1603,6 +1662,20 @@
                   onToggleCheck={toggle}/>
               ))}
             </div>
+            <div ref={sentinelRef} style={{height:1}}/>
+            {loadingMore&&<div style={{display:"flex",justifyContent:"center",padding:20}}><Spin size={24}/></div>}
+            {moreErr&&<div style={{background:"rgba(244,33,46,.08)",border:"1px solid rgba(244,33,46,.3)",borderRadius:8,padding:"10px 14px",color:"#f4212e",fontSize:13,margin:"12px 0"}}>{moreErr}</div>}
+            {info&&related.length>0&&!loadingMore&&(paging?.has_more||moreErr)&&(
+              <div style={{display:"flex",justifyContent:"center",margin:"18px 0 6px"}}>
+                <button onClick={()=>{setMoreErr("");loadMore();}}
+                  style={{padding:"9px 24px",borderRadius:9999,border:"1px solid var(--border-2)",background:"transparent",color:"var(--text)",fontSize:13,fontWeight:600,cursor:"pointer"}}>
+                  Carregar mais
+                </button>
+              </div>
+            )}
+            {info&&related.length>0&&paging&&!paging.has_more&&!loadingMore&&!moreErr&&(
+              <div style={{textAlign:"center",fontSize:12,color:"var(--text-2)",margin:"18px 0 6px"}}>— fim dos vídeos indicados —</div>
+            )}
           </div>
 
           {checked.size>0&&(

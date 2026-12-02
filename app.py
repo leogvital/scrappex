@@ -1278,8 +1278,13 @@ def _xh_fetch_subscriptions(cookies):
 # site's own "related videos" list under it. This returns the video's own details
 # plus the related list; the in-browser player URL comes from the existing
 # /api/preview, and downloads go through the usual /api/formats + /api/download.
-# Only the first related batch is available: the site embeds 11 items in the page
-# and loads further ones through a separate paging API that isn't reproduced here.
+# The page embeds the first 11 related items; the rest come from the site's own
+# paging API, GET /api/front/video/related?videoId=<id>&page=<n>&params=<json>
+# (reproduced in /api/xhamster/related below). Observed live: page 1 is just
+# the embedded batch again (re-ranked), pages 2..maxPages (8 here) return ~26-30
+# NEW items each (~199 distinct in total), anything past maxPages is empty. It
+# needs no cookies, Referer or CSRF header — only `videoId`, `page` and a `params`
+# JSON built from the page's own `relatedVideosComponent.pagingRequestData`.
 def _xh_thumb_to_result(e):
     from html import unescape
     return {
@@ -1312,8 +1317,9 @@ def xhamster_video_page():
     except Exception as ex:
         return jsonify({"error": f"Erro ao acessar a página do vídeo: {ex}"}), 502
     vm = data.get("videoModel") or {}
-    related_raw = (((data.get("relatedVideosComponent") or {}).get("videoTabInitialData") or {})
-                   .get("videoListProps") or {}).get("videoThumbProps") or []
+    rc = data.get("relatedVideosComponent") or {}
+    vt = rc.get("videoTabInitialData") or {}
+    related_raw = (vt.get("videoListProps") or {}).get("videoThumbProps") or []
     related = [r for r in (_xh_thumb_to_result(e) for e in related_raw) if r["url"]]
     video = {
         "id":         str(vm.get("id", "")),
@@ -1323,7 +1329,45 @@ def xhamster_video_page():
         "thumbnail":  vm.get("thumbURL") or "",
         "view_count": int(vm.get("views") or 0),
     }
-    return jsonify({"video": video, "related": _mark_downloaded(related)})
+    # Everything the client must hand back to /api/xhamster/related to continue
+    # the list (stateless on our side — no per-video session to keep or evict).
+    paging = {
+        "video_id":  rc.get("videoId") or vm.get("id"),
+        "params":    {"tabType": "video", "tabId": None, "isDesktop": True, **(rc.get("pagingRequestData") or {})},
+        "max_pages": int(vt.get("maxPages") or 1),
+        "next_page": 2,
+    }
+    return jsonify({"video": video, "related": _mark_downloaded(related), "related_paging": paging})
+
+
+@app.route("/api/xhamster/related", methods=["POST"])
+def xhamster_related_more():
+    """Next batch of an XHamster video's related list. Body: the `related_paging`
+    object from /api/xhamster/video plus `page`. Only ever talks to xhamster.com."""
+    import requests, urllib.parse
+    d = request.json or {}
+    vid, page, params = d.get("video_id"), d.get("page"), d.get("params")
+    if (not isinstance(vid, int) or isinstance(vid, bool)
+            or not isinstance(page, int) or isinstance(page, bool) or not 2 <= page <= 50
+            or not isinstance(params, dict)):
+        return jsonify({"error": "Parâmetros inválidos."}), 400
+    params_json = json.dumps(params, separators=(",", ":"))
+    if len(params_json) > 4000:
+        return jsonify({"error": "Parâmetros inválidos."}), 400
+    url = "https://xhamster.com/api/front/video/related?" + urllib.parse.urlencode(
+        {"videoId": vid, "page": page, "params": params_json})
+    try:
+        r = requests.get(url, headers={**_SITE_HEADERS, "Accept": "application/json, text/plain, */*",
+                                       "X-Requested-With": "XMLHttpRequest", "Referer": "https://xhamster.com/"},
+                         timeout=20)
+        r.raise_for_status()
+        j = r.json()
+    except Exception as ex:
+        return jsonify({"error": f"Erro ao carregar mais vídeos indicados: {ex}"}), 502
+    items = [x for x in (_xh_thumb_to_result(e) for e in (j.get("videoThumbProps") or [])) if x["url"]]
+    max_pages = int(j.get("maxPages") or 0)
+    return jsonify({"related": _mark_downloaded(items), "has_more": page < max_pages and bool(items),
+                    "max_pages": max_pages})
 
 
 
