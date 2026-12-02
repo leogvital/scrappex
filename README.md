@@ -15,6 +15,7 @@ scrapperx/
 ├── setup.sh              # Linux/Mac — installs dependencies
 ├── start.sh              # Linux/Mac — starts the server (foreground, Gunicorn)
 ├── restart.sh             # Linux/Mac — restarts in background, with log
+├── pwa/                   # manifest, service worker and icons (installable app + Android share target)
 ├── setup_windows.bat      # Windows — installs dependencies
 ├── start_windows.bat      # Windows — starts the server (foreground, Waitress)
 ├── restart_windows.bat    # Windows — restarts in background, with log
@@ -412,6 +413,25 @@ Validated at three levels: a Python test using Flask's test client confirming a 
 
 ---
 
+## Download by Link and Android Share
+
+Anything yt-dlp supports can be downloaded without a scraper here: paste a video-page URL into **🔗 Link** (header button) and it goes straight into the regular `FormatModal` (quality picker, progress, pause/cancel/resume, duplicate-download history — nothing re-implemented). The button is also reachable from the "connect your X account" gate (a floating "Baixar por link" pill), because only X search/posting need the X session — link downloads don't, and before this the whole app sat behind that gate even for a download that never touches X.
+
+**Android Share target**: `pwa/manifest.webmanifest` declares a `share_target` (`GET /?title=&text=&url=`), so once the app is installed as a PWA, sharing a page from the mobile browser offers *scrapperx*. `extractUrl()` pulls the first `http(s)://` link out of `url`, then `text`, then `title` (Chrome usually puts the link in `text`), `App` opens the `FormatModal` for it on mount, and cleans the query string from the address bar so a reload doesn't re-trigger it. GET (not POST) is deliberate: the session cookie is `SameSite=Lax`, which is sent on top-level GET navigations but not cross-site POSTs. `pwa/sw.js` is a deliberately do-nothing service worker (no caching — the app is dynamic and loads React from a CDN); it only exists because browsers require one to treat the site as installable.
+
+**Secure-context requirement** (the one real obstacle): Chrome only installs a PWA — and Android only lists it in the share sheet — on a secure origin (https, `localhost`, or an origin explicitly flagged). The app runs over plain `http://<LAN-IP>:5000`, so on the phone: open `chrome://flags/#unsafe-treat-insecure-origin-as-secure`, enable it, add `http://<LAN-IP>:5000`, relaunch Chrome, then "Install app". Because the flag is tied to that exact origin, give the PC a fixed IP (DHCP reservation in the router). It's an experimental flag — if a future Chrome drops it, the fallbacks are a local certificate (`mkcert`) or Tailscale's HTTPS (`tailscale serve`). Desktop Chrome treats `localhost` as secure already, so no flag there. Chrome on Android has **no extension support**, which is why a share target was chosen over a browser extension; a desktop extension remains a possible follow-up (it could also push X cookies to `/api/auth/paste-cookies`).
+
+PWA files are served by an explicit allowlist (`_PWA_FILES` in `app.py`: manifest, service worker, two icons from `pwa/`) — never a catch-all static route, which would expose `app.py`, `.env.local` and the databases.
+
+**Security hardening shipped with it** (findings SEG-01/SEG-02 of the audit in `docs/auditoria/`):
+- **CORS removed.** `CORS(app, supports_credentials=True)` let *any* website open in the user's browser call the authenticated API. Nothing legitimate is cross-origin (the frontend is served by the same app, `API="/api"`), so it was dropped entirely instead of narrowed; the session cookie is also `SameSite=Lax` + `HttpOnly` now. `flask-cors` was removed from the setup scripts.
+- **SSRF guard.** `_check_public_url()` (http(s) only; every address the host resolves to must be globally routable, IPv4-mapped IPv6 unwrapped) runs on the three routes that hand a user-supplied URL to yt-dlp: `/api/preview`, `/api/formats`, `/api/download/start`. Without it the server could be pointed at `localhost`, the LAN (router admin page, this app's own API) or cloud metadata. Known limit: redirects yt-dlp follows afterwards aren't re-checked.
+- `FormatModal.startDl` used to poll `/api/download/progress/undefined` forever when `/api/download/start` answered with an error (no `task_id`); it now shows the server's error message instead.
+
+Validated with Flask's test client (every private/loopback/link-local/mapped-IPv6/`file://`/`ftp://` URL rejected with 400 on all three routes; a public URL passes the guard; PWA routes serve the right MIME types while `/app.py` and `/.env.local` 404; no `Access-Control-Allow-Origin` header on a cross-origin request) and Playwright against a scratch copy (header button and gate button open the modal, a link buried in prose is extracted, an invalid entry shows an inline error, a simulated share `/?title=…&text=…` opens the quality picker with the URL and cleans the address bar, an internal URL surfaces the guard's error, service worker registers, no JS errors). Not testable from here: the actual Android install/share flow on a real phone.
+
+---
+
 ## REST API
 
 | Method | Route | Description |
@@ -440,9 +460,9 @@ Validated at three levels: a Python test using Flask's test client confirming a 
 | POST | `/api/history/<id>/favorite` | Toggle an entry's favorite flag |
 | DELETE | `/api/history/<id>` | Remove one history entry |
 | POST | `/api/history/clear` | Clear non-favorite history entries |
-| POST | `/api/preview` | Direct URL for in-browser preview |
-| POST | `/api/formats` | List available formats (yt-dlp) |
-| POST | `/api/download/start` | Start an async download |
+| POST | `/api/preview` | Direct URL for in-browser preview (public http(s) URLs only) |
+| POST | `/api/formats` | List available formats (yt-dlp) (public http(s) URLs only) |
+| POST | `/api/download/start` | Start an async download (public http(s) URLs only) |
 | GET | `/api/download/progress/<tid>` | Download progress |
 | POST | `/api/download/pause/<tid>` | Pause a running download |
 | POST | `/api/download/cancel/<tid>` | Cancel a running or paused download |

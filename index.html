@@ -4,6 +4,9 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>X Video Scraper</title>
+  <link rel="manifest" href="/manifest.webmanifest"/>
+  <meta name="theme-color" content="#000000"/>
+  <link rel="icon" type="image/png" href="/icon-192.png"/>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
@@ -85,6 +88,7 @@
     const PauseI  = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="white"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>;
     const SkipBackI    = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="white"><polygon points="19 20 9 12 19 4 19 20"/><rect x="5" y="4" width="2" height="16"/></svg>;
     const SkipForwardI = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="white"><polygon points="5 4 15 12 5 20 5 4"/><rect x="17" y="4" width="2" height="16"/></svg>;
+    const LinkI = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>;
     const ClockI = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 16 14"/></svg>;
     const StarI = ({filled=false,size=15}) => <svg width={size} height={size} viewBox="0 0 24 24" fill={filled?"#f9c22e":"none"} stroke={filled?"#f9c22e":"currentColor"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>;
     const SunI  = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>;
@@ -564,6 +568,11 @@
           setProg(already); progRef.current=already;
           return;
         }
+        if(!d.task_id){
+          const failed = {status:"error", error:d.error||"Não foi possível iniciar o download."};
+          setProg(failed); progRef.current=failed;
+          return;
+        }
         const task_id = d.task_id;
         taskRef.current = {taskId: task_id, title: video.title||"Vídeo", url: video.url, format_id: sel};
         const initial = {status:"downloading",percent:0};
@@ -609,7 +618,7 @@
             </div>
             <div style={{padding:"13px 22px",borderBottom:"1px solid var(--border)"}}>
               <div style={{fontSize:13,color:"var(--text)",fontWeight:500,marginBottom:2}}>{video.title||"X Video"}</div>
-              <div style={{fontSize:12,color:"var(--text-2)"}}>@{video.uploader_id||video.uploader}</div>
+              {(video.uploader_id||video.uploader)&&<div style={{fontSize:12,color:"var(--text-2)"}}>@{video.uploader_id||video.uploader}</div>}
             </div>
             <div style={{padding:"14px 22px",maxHeight:260,overflowY:"auto"}}>
               {loadF?<div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:12,padding:"24px 0",color:"var(--text-2)",fontSize:13}}><Spin/>Carregando formatos...</div>:(
@@ -1473,6 +1482,62 @@
     // input rather than a native folder picker: the server has no desktop UI
     // of its own to browse from (it may be headless), so the user supplies
     // the mount path directly (e.g. /media/usb on Linux, D:\Videos on Windows).
+    // "Baixar por link" — paste any video-page URL (anything yt-dlp supports,
+    // not just the platforms with a scraper here) and go straight to the
+    // regular FormatModal. Also what Android's Share sheet lands on (see the
+    // share_target in pwa/manifest.webmanifest and extractSharedUrl below).
+    function extractUrl(text) {
+      const m = (text||"").match(/https?:\/\/[^\s<>"']+/i);
+      return m ? m[0].replace(/[),.;]+$/, "") : "";
+    }
+
+    function LinkModal({ onClose, onContinue }) {
+      const [text, setText] = useState("");
+      const [err,  setErr]  = useState("");
+      const inputRef = useRef(null);
+      useEffect(()=>{ inputRef.current?.focus(); },[]);
+
+      function go(){
+        const url = extractUrl(text.trim());
+        if(!url){ setErr("Cole um link http(s) de uma página de vídeo."); return; }
+        onContinue(url);
+      }
+
+      const OVL = {position:"fixed",inset:0,background:"rgba(0,0,0,.78)",zIndex:1000,backdropFilter:"blur(4px)",overflowY:"auto",padding:"24px 16px"};
+      const BOX = {background:"var(--bg-card)",border:"1px solid var(--border)",borderRadius:16,width:"calc(100% - 32px)",maxWidth:480,margin:"0 auto",boxShadow:"0 24px 64px rgba(0,0,0,.6)"};
+      const ok = !!text.trim();
+
+      return (
+        <div style={OVL} onClick={e=>e.target===e.currentTarget&&onClose()}>
+          <div style={BOX}>
+            <div style={{padding:"14px 20px",borderBottom:"1px solid var(--border)",display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+              <span style={{color:"var(--text)",fontWeight:700,fontSize:15}}>🔗 Baixar por link</span>
+              <button onClick={onClose} style={{background:"none",border:"none",color:"var(--text-2)",cursor:"pointer",display:"flex"}}><CloseI/></button>
+            </div>
+            <div style={{padding:"16px 20px"}}>
+              {err&&(
+                <div style={{background:"rgba(244,33,46,.08)",border:"1px solid rgba(244,33,46,.3)",borderRadius:8,padding:"10px 14px",color:"#f4212e",fontSize:13,marginBottom:14,lineHeight:1.5}}>{err}</div>
+              )}
+              <label style={{fontSize:11,color:"var(--text-2)",display:"block",marginBottom:5}}>Link da página do vídeo</label>
+              <input ref={inputRef} value={text} onChange={e=>{setText(e.target.value);setErr("");}}
+                onKeyDown={e=>e.key==="Enter"&&go()}
+                placeholder="https://…" spellCheck={false} autoCapitalize="off" autoCorrect="off"
+                style={{width:"100%",padding:"10px 12px",background:"var(--bg-input)",border:"1px solid var(--border)",borderRadius:8,color:"var(--text)",fontSize:13,marginBottom:12,fontFamily:"monospace",boxSizing:"border-box"}}/>
+              <div style={{fontSize:12,color:"var(--text-2)",lineHeight:1.5,marginBottom:16}}>
+                Funciona com qualquer site que o yt-dlp suporte. No Android, instale o app e use <strong style={{color:"var(--text-3)"}}>Compartilhar → scrapperx</strong> no navegador.
+              </div>
+              <div style={{display:"flex",justifyContent:"flex-end"}}>
+                <button onClick={go} disabled={!ok}
+                  style={{padding:"9px 22px",borderRadius:9999,border:"none",background:ok?"#1d9bf0":"var(--border)",color:ok?"#fff":"var(--text-2)",fontSize:14,fontWeight:700,cursor:ok?"pointer":"not-allowed"}}>
+                  Continuar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     function DownloadDirModal({ current, onClose, onSaved }) {
       const [defaultDir, setDefaultDir] = useState("");
       const [path, setPath]             = useState(current || "");
@@ -1916,6 +1981,7 @@
       // the HISTORY_MAX cap now, the client just renders whatever it says.
       const [searchHistory, setSearchHistory] = useState([]);
       const [showHistory, setShowHistory] = useState(false);
+      const [showLink,    setShowLink]    = useState(false);
 
       // Easter egg: click the header logo 7× within 2s of the last click.
       const [showEgg, setShowEgg] = useState(false);
@@ -1973,6 +2039,24 @@
           setSearchHistory(await r.json());
         } catch {}
       }
+
+      function openLinkDownload(url, title) {
+        setSelVideo({id:"link:"+url, url, title:title||url, platform:"link"});
+        setShowModal(true);
+      }
+
+      // Android "Compartilhar → scrapperx" lands here as /?url=…&text=…&title=…
+      // (GET share_target). Browsers often put the link in `text` instead of
+      // `url`, so look in all three. Clean the address bar afterwards so a
+      // reload doesn't re-trigger it.
+      useEffect(()=>{
+        const q = new URLSearchParams(window.location.search);
+        if(!q.has("url") && !q.has("text") && !q.has("title")) return;
+        const url = extractUrl(q.get("url")) || extractUrl(q.get("text")) || extractUrl(q.get("title"));
+        window.history.replaceState(null, "", window.location.pathname);
+        if(url) openLinkDownload(url);
+        else setShowLink(true);
+      },[]);
 
       function runHistoryEntry(h) {
         setShowHistory(false);
@@ -2405,7 +2489,28 @@
       }
 
       if(session===null) return <div style={{minHeight:"100vh",background:"var(--bg)",display:"flex",alignItems:"center",justifyContent:"center"}}><Spin size={36}/></div>;
-      if(!session.logged_in) return <AuthScreen onSuccess={()=>fetch(API+"/session").then(r=>r.json()).then(setSession)}/>;
+      if(!session.logged_in) return (
+        // "Baixar por link" (and the Android share target) doesn't need an X
+        // session — only X search/post do — so it stays reachable from here.
+        <>
+          <AuthScreen onSuccess={()=>fetch(API+"/session").then(r=>r.json()).then(setSession)}/>
+          <button onClick={()=>setShowLink(true)}
+            style={{position:"fixed",bottom:14,right:14,zIndex:9999,display:"flex",alignItems:"center",gap:6,background:"rgba(29,155,240,.15)",border:"1px solid rgba(29,155,240,.3)",borderRadius:9999,color:"#1d9bf0",fontSize:12,padding:"7px 14px",cursor:"pointer",fontWeight:700}}>
+            <LinkI/>Baixar por link
+          </button>
+          {showLink&&(
+            <LinkModal onClose={()=>setShowLink(false)}
+              onContinue={url=>{ setShowLink(false); openLinkDownload(url); }}/>
+          )}
+          {showModal&&selVideo&&(
+            <FormatModal video={selVideo} onClose={task=>{
+              setShowModal(false);
+              if(task) addBgTasks([task]);
+            }}/>
+          )}
+          <BgTray tasks={bgTasks} onClear={clearCompletedBg} onPause={pauseBgTask} onCancel={cancelBgTask} onResume={resumeBgTask}/>
+        </>
+      );
 
       const tabs=[
         {id:"home",     icon:<HomeI/>,  label:"Para Você"},
@@ -2439,6 +2544,13 @@
                 </button>
               )}
               <div className="hdr-extra" style={{fontSize:12,color:"var(--text-2)",flexShrink:0}}>via <span style={{color:"var(--text)",fontWeight:500}}>{methodLabel[session.method]||"cookies"}</span></div>
+              <button onClick={()=>setShowLink(true)}
+                title="Baixar por link"
+                style={{display:"flex",alignItems:"center",gap:6,background:"none",
+                  border:"1px solid var(--border-2)",borderRadius:9999,
+                  color:"var(--text-2)",fontSize:12,padding:"5px 12px",cursor:"pointer",fontWeight:500,flexShrink:0}}>
+                <LinkI/><span className="hdr-btn-label">Link</span>
+              </button>
               <button onClick={()=>setShowHistory(v=>!v)}
                 title="Histórico e favoritos de busca"
                 style={{display:"flex",alignItems:"center",gap:6,background:showHistory?"rgba(29,155,240,.15)":"none",
@@ -3330,6 +3442,11 @@
           </>
           </div>
 
+          {showLink&&(
+            <LinkModal onClose={()=>setShowLink(false)}
+              onContinue={url=>{ setShowLink(false); openLinkDownload(url); }}/>
+          )}
+
           {showModal&&selVideo&&(
             <FormatModal video={selVideo} onClose={task=>{
               setShowModal(false);
@@ -3392,6 +3509,11 @@
           {showEgg&&<EasterEggGame onClose={()=>setShowEgg(false)}/>}
         </div>
       );
+    }
+
+    if ("serviceWorker" in navigator) {
+      // Only registers where the browser allows it (https / localhost / a flagged origin).
+      navigator.serviceWorker.register("/sw.js").catch(()=>{});
     }
 
     ReactDOM.createRoot(document.getElementById("root")).render(<Root/>);

@@ -29,8 +29,8 @@ python -m pip install --upgrade pip --quiet
 REM waitress no lugar do gunicorn (gunicorn usa fork(), nao existe no Windows).
 REM secretstorage fica de fora — e so para o keyring do Linux (D-Bus); no Windows
 REM o yt-dlp usa a API DPAPI nativa para decifrar cookies do Chrome/Edge.
-pip install flask flask-cors yt-dlp waitress requests selenium webdriver-manager "curl_cffi>=0.10,<0.15" psutil --quiet
-echo OK: flask, flask-cors, yt-dlp, waitress, requests, selenium, webdriver-manager, curl_cffi, psutil instalados
+pip install flask yt-dlp waitress requests selenium webdriver-manager "curl_cffi>=0.10,<0.15" psutil --quiet
+echo OK: flask, yt-dlp, waitress, requests, selenium, webdriver-manager, curl_cffi, psutil instalados
 
 echo.
 echo Setup concluido! Inicie com: start_windows.bat

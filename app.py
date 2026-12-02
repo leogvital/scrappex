@@ -1,5 +1,4 @@
 from flask import Flask, jsonify, request, send_file, session
-from flask_cors import CORS
 import yt_dlp, os, json, threading, uuid, tempfile, sqlite3, shutil, glob, time, secrets, psutil, signal
 from pathlib import Path
 from datetime import timedelta
@@ -27,7 +26,14 @@ def _load_or_create_secret_key():
 
 app.secret_key = _load_or_create_secret_key()
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
-CORS(app, supports_credentials=True)
+# No CORS on purpose: the frontend is served by this same app (same origin,
+# API="/api"), so nothing legitimate needs cross-origin access. The previous
+# CORS(app, supports_credentials=True) let *any* website open in the user's
+# browser call this authenticated API (audit SEG-01). Lax also keeps the
+# session cookie off cross-site POSTs; top-level GET navigations (the PWA
+# share target) still carry it.
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_HTTPONLY"] = True
 
 # ── Download folder — configurable at runtime (e.g. a USB drive), persisted
 # to disk so the choice survives a restart, same pattern as .flask_secret_key.
@@ -4010,11 +4016,42 @@ def search_more():
                             "results": [], "has_more": False}), 500
 
 
+def _check_public_url(url):
+    """Return None if `url` is an http(s) URL whose host resolves only to public
+    addresses, else a short pt-BR error message. Guards the routes that hand a
+    user-supplied URL to yt-dlp (SSRF — audit SEG-02): without it the server
+    could be pointed at localhost / the LAN (router admin, this app's own API,
+    cloud metadata). Redirects followed later by yt-dlp are not re-checked."""
+    import ipaddress, socket
+    from urllib.parse import urlparse
+    try:
+        u = urlparse(url)
+        host = u.hostname
+    except Exception:
+        return "URL inválida."
+    if u.scheme not in ("http", "https") or not host:
+        return "Só são aceitas URLs http(s)."
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror:
+        return "Não foi possível resolver o domínio da URL."
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if ip.version == 6 and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        if not ip.is_global:
+            return "Endereço não permitido (rede local/interna)."
+    return None
+
+
 @app.route("/api/preview", methods=["POST"])
 def preview_video():
     url = (request.json or {}).get("url", "").strip()
     if not url:
         return jsonify({"error": "URL obrigatória"}), 400
+    bad = _check_public_url(url)
+    if bad:
+        return jsonify({"error": bad}), 400
     opts = build_ydl_opts({"skip_download": True}, url=url)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
@@ -4081,6 +4118,9 @@ def formats():
     url = (request.json or {}).get("url", "").strip()
     if not url:
         return jsonify({"error": "URL obrigatória"}), 400
+    bad = _check_public_url(url)
+    if bad:
+        return jsonify({"error": bad}), 400
     info = get_video_formats(url)
     return jsonify(info) if info else (jsonify({"error": "Não foi possível obter formatos"}), 400)
 
@@ -4088,7 +4128,10 @@ def formats():
 @app.route("/api/download/start", methods=["POST"])
 def start_dl():
     d = request.json or {}
-    url = d.get("url", "")
+    url = (d.get("url") or "").strip()
+    bad = _check_public_url(url)
+    if bad:
+        return jsonify({"error": bad}), 400
     if not d.get("force"):
         prev = _lookup_download_history(url)
         if prev:
@@ -4516,6 +4559,34 @@ if __name__ == "__main__":
     print(f"📁 Download dir: {DOWNLOAD_DIR}")
     print(f"🍪 Cookies file: {COOKIES_FILE}")
     app.run(debug=True, port=5000)
+
+
+
+# ── PWA (installable app + Android "Compartilhar" target) ────────────────────
+# Explicit allowlist of files (never a catch-all static route — that would
+# expose app.py, .env.local, the databases...). Android only offers the app in
+# the share sheet once it's installed as a PWA, which Chrome only allows on a
+# secure context (https, localhost, or an origin flagged in
+# chrome://flags/#unsafe-treat-insecure-origin-as-secure — see README).
+_PWA_FILES = {
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/sw.js":                ("sw.js", "text/javascript"),
+    "/icon-192.png":         ("icon-192.png", "image/png"),
+    "/icon-512.png":         ("icon-512.png", "image/png"),
+}
+
+
+def _serve_pwa_file(route):
+    name, mime = _PWA_FILES[route]
+    here = os.path.abspath(os.path.dirname(os.path.realpath(__file__)))
+    resp = send_file(os.path.join(here, "pwa", name), mimetype=mime)
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+for _route in _PWA_FILES:
+    app.add_url_rule(_route, endpoint="pwa_" + _route.strip("/").replace(".", "_").replace("-", "_"),
+                     view_func=(lambda r=_route: _serve_pwa_file(r)))
 
 
 # ── Serve frontend ────────────────────────────────────────────────────────────

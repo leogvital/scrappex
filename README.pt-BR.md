@@ -15,6 +15,7 @@ scrapperx/
 ├── setup.sh             # Linux/Mac — instala dependências
 ├── start.sh             # Linux/Mac — inicia o servidor (foreground, Gunicorn)
 ├── restart.sh           # Linux/Mac — reinicia em background, com log
+├── pwa/                 # manifest, service worker e ícones (app instalável + alvo de compartilhamento do Android)
 ├── setup_windows.bat    # Windows — instala dependências
 ├── start_windows.bat    # Windows — inicia o servidor (foreground, Waitress)
 ├── restart_windows.bat  # Windows — reinicia em background, com log
@@ -412,6 +413,25 @@ Validado em três níveis: um teste Python usando o test client do Flask confirm
 
 ---
 
+## Download por Link e Compartilhar do Android
+
+Qualquer coisa que o yt-dlp suporte pode ser baixada sem precisar de scraper aqui: cole a URL da página do vídeo em **🔗 Link** (botão do cabeçalho) e ela vai direto pro `FormatModal` normal (seletor de qualidade, progresso, pausar/cancelar/retomar, histórico de downloads duplicados — nada foi reimplementado). O botão também fica acessível na tela de "conectar sua conta do X" (uma pílula flutuante "Baixar por link"), porque só buscar/publicar no X precisa da sessão do X — baixar por link não precisa, e antes o app inteiro ficava atrás dessa tela até pra um download que nunca toca no X.
+
+**Alvo de compartilhamento do Android**: `pwa/manifest.webmanifest` declara um `share_target` (`GET /?title=&text=&url=`), então com o app instalado como PWA, compartilhar uma página no navegador do celular oferece o *scrapperx*. `extractUrl()` tira o primeiro link `http(s)://` de `url`, depois `text`, depois `title` (o Chrome costuma pôr o link em `text`), o `App` abre o `FormatModal` pra ele ao montar, e limpa a query string da barra de endereço pra um reload não disparar de novo. GET (e não POST) é de propósito: o cookie de sessão é `SameSite=Lax`, que vai em navegações GET de nível superior mas não em POSTs entre sites. `pwa/sw.js` é um service worker que de propósito não faz nada (sem cache — o app é dinâmico e carrega o React de um CDN); só existe porque os navegadores exigem um pra tratar o site como instalável.
+
+**Exigência de contexto seguro** (o único obstáculo real): o Chrome só instala um PWA — e o Android só lista ele no menu de compartilhar — em origem segura (https, `localhost`, ou uma origem marcada explicitamente). O app roda em `http://<IP-da-LAN>:5000` puro, então no celular: abra `chrome://flags/#unsafe-treat-insecure-origin-as-secure`, ative, adicione `http://<IP-da-LAN>:5000`, reinicie o Chrome e use "Instalar app". Como a flag vale pra aquela origem exata, deixe o PC com IP fixo (reserva de DHCP no roteador). É uma flag experimental — se uma versão futura do Chrome tirar, os planos B são um certificado local (`mkcert`) ou o HTTPS do Tailscale (`tailscale serve`). O Chrome desktop já trata `localhost` como seguro, então lá não precisa de flag. O Chrome no Android **não suporta extensões**, e é por isso que se escolheu um alvo de compartilhamento em vez de uma extensão de navegador; uma extensão pro desktop continua possível como evolução (ela também poderia mandar os cookies do X pra `/api/auth/paste-cookies`).
+
+Os arquivos do PWA são servidos por uma allowlist explícita (`_PWA_FILES` em `app.py`: manifest, service worker, dois ícones de `pwa/`) — nunca uma rota estática genérica, que exporia `app.py`, `.env.local` e os bancos de dados.
+
+**Endurecimento de segurança entregue junto** (achados SEG-01/SEG-02 da auditoria em `docs/auditoria/`):
+- **CORS removido.** `CORS(app, supports_credentials=True)` deixava *qualquer* site aberto no navegador do usuário chamar a API autenticada. Nada legítimo é cross-origin (o frontend é servido pelo mesmo app, `API="/api"`), então foi removido por completo em vez de restringido; o cookie de sessão também passou a ser `SameSite=Lax` + `HttpOnly`. `flask-cors` saiu dos scripts de setup.
+- **Proteção contra SSRF.** `_check_public_url()` (só http(s); todo endereço que o host resolve precisa ser roteável globalmente, IPv6 mapeado de IPv4 é desembrulhado) roda nas três rotas que repassam uma URL fornecida pelo usuário ao yt-dlp: `/api/preview`, `/api/formats`, `/api/download/start`. Sem isso dava pra apontar o servidor pra `localhost`, a LAN (página de admin do roteador, a própria API do app) ou metadados de nuvem. Limite conhecido: redirecionamentos que o yt-dlp segue depois não são rechecados.
+- O `FormatModal.startDl` costumava ficar consultando `/api/download/progress/undefined` pra sempre quando o `/api/download/start` respondia com erro (sem `task_id`); agora mostra a mensagem de erro do servidor.
+
+Validado com o test client do Flask (toda URL privada/loopback/link-local/IPv6 mapeado/`file://`/`ftp://` rejeitada com 400 nas três rotas; uma URL pública passa pela proteção; as rotas do PWA servem os MIME types certos enquanto `/app.py` e `/.env.local` dão 404; nenhum header `Access-Control-Allow-Origin` numa requisição cross-origin) e Playwright contra uma cópia isolada (o botão do cabeçalho e o da tela de login abrem o modal, um link no meio de um texto é extraído, uma entrada inválida mostra erro inline, um compartilhamento simulado `/?title=…&text=…` abre o seletor de qualidade com a URL e limpa a barra de endereço, uma URL interna mostra o erro da proteção, o service worker registra, sem erros de JS). Não testável daqui: o fluxo real de instalar/compartilhar no Android de verdade.
+
+---
+
 ## API REST
 
 | Método | Rota | Descrição |
@@ -440,9 +460,9 @@ Validado em três níveis: um teste Python usando o test client do Flask confirm
 | POST | `/api/history/<id>/favorite` | Alternar a marcação de favorito de uma entrada |
 | DELETE | `/api/history/<id>` | Remover uma entrada do histórico |
 | POST | `/api/history/clear` | Limpar entradas não-favoritas do histórico |
-| POST | `/api/preview` | URL direta para preview no navegador |
-| POST | `/api/formats` | Listar formatos disponíveis (yt-dlp) |
-| POST | `/api/download/start` | Iniciar download assíncrono |
+| POST | `/api/preview` | URL direta para preview no navegador (só URLs http(s) públicas) |
+| POST | `/api/formats` | Listar formatos disponíveis (yt-dlp) (só URLs http(s) públicas) |
+| POST | `/api/download/start` | Iniciar download assíncrono (só URLs http(s) públicas) |
 | GET | `/api/download/progress/<tid>` | Progresso do download |
 | POST | `/api/download/pause/<tid>` | Pausar um download em andamento |
 | POST | `/api/download/cancel/<tid>` | Cancelar um download em andamento ou pausado |

@@ -18,16 +18,16 @@ echo -e "${GREEN}✓ Ambiente virtual ativo${NC}"
 
 echo -e "${CYAN}→ Instalando dependências...${NC}"
 pip install --upgrade pip --quiet
-pip install flask flask-cors yt-dlp gunicorn requests selenium webdriver-manager "curl_cffi>=0.10,<0.15" psutil --quiet
+pip install flask yt-dlp gunicorn requests selenium webdriver-manager "curl_cffi>=0.10,<0.15" psutil --quiet
 
 # secretstorage só existe/faz sentido no Linux (bindings D-Bus para o keyring do
 # GNOME/KDE, usado pelo yt-dlp para decifrar cookies do Chrome). No Mac o yt-dlp
 # usa o Keychain nativo sem essa lib; no Windows usa DPAPI (ver setup_windows.bat).
 if [[ "$OSTYPE" == "linux-gnu"* ]]; then
   pip install secretstorage --quiet
-  echo -e "${GREEN}✓ flask, flask-cors, yt-dlp, gunicorn, secretstorage, requests, selenium, curl_cffi, psutil instalados${NC}"
+  echo -e "${GREEN}✓ flask, yt-dlp, gunicorn, secretstorage, requests, selenium, curl_cffi, psutil instalados${NC}"
 else
-  echo -e "${GREEN}✓ flask, flask-cors, yt-dlp, gunicorn, requests, selenium, curl_cffi, psutil instalados${NC}"
+  echo -e "${GREEN}✓ flask, yt-dlp, gunicorn, requests, selenium, curl_cffi, psutil instalados${NC}"
 fi
 
 echo ""; echo -e "${GREEN}✓ Setup concluído! Inicie com: ${CYAN}bash start.sh${NC}"
