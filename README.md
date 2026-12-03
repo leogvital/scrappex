@@ -582,6 +582,16 @@ Contrast was checked programmatically (WCAG relative-luminance formula) rather t
 - Supported formats: `best`, up to 1080p, up to 720p, up to 480p
 - Output: `<DOWNLOAD_DIR>/<title>_<id>.mp4` — `~/Downloads/X-Videos/` by default, but configurable (see below)
 
+### Codec: H.264 over AV1
+
+Downloads are steered to **H.264 (AVC1)**, because AV1 files don't play properly in many ordinary players, TVs and older phones. The trigger was XHamster: it offers **every quality twice** (e.g. `avc1.4d4015` and `av1` at 1080p, 720p, 480p…), and the quality picker listed the AV1 variant *before* its AVC1 twin — `FormatModal` pre-selects the first entry, so the default download of a video came out as AV1. Three changes (all in `app.py`):
+
+- **Quality picker** (`get_video_formats`): AV1 streams (`_is_av1`: vcodec starting `av01`/`av1`) are no longer listed when anything else exists, and the list is sorted by height *then bitrate* (it used to be height only, which kept the site's original order among equal heights). The first, pre-selected entry is now the best compatible one — AVC1 1080p on the test video.
+- **Download** (`download_task`): `format_sort: ["vcodec:h264"]`, so the `"best"` / `"best[height<=N]/best"` selectors used by the picker's default and the bulk-download bar prefer H.264 among candidates. An explicit `format_id` is untouched, and a site that only has non-H.264 streams still downloads (nothing is refused or transcoded).
+- **In-browser player** (`/api/preview`): AV1 is picked only as a last resort — it's the variant that stutters or fails on phones without an AV1 decoder.
+
+Validated against the live site: on the XHamster test video the picker went from 30 entries with AV1 mixed in to 20 with none, the pre-selected entry is `avc1` 1080p, and a real download through `download_task` (`best[height<=240]/best`) was probed with `ffprobe` as `h264, High profile` in an MP4. **Limits**: videos already in the library keep whatever codec they were saved with (nothing is converted retroactively), and if a site ever offers *only* AV1 for a video it is still downloaded as AV1 — a post-download `ffmpeg` transcode to H.264 would cover that but costs real CPU on this desktop, so it was left out unless such a case shows up.
+
 ### Download Folder
 
 `DOWNLOAD_DIR` used to be a constant computed once at import time; it's now a module-level global that can be changed at runtime and persists across restarts — via `.download_dir`, a plain text file next to `app.py`, read on boot the same way `.flask_secret_key` is (falling back to the default `~/Downloads/X-Videos` — and creating it — if nothing was ever saved, or if the saved path isn't usable right now, e.g. a USB drive that's unplugged at boot).

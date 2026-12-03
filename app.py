@@ -3511,6 +3511,14 @@ def _pick_safe_youporn_format(url):
         return None
 
 
+def _is_av1(f):
+    """True for an AV1 stream. AV1 downloads are a compatibility trap: many
+    players/TVs/phones (and older hardware decoders) can't play it properly, while
+    H.264/AVC1 plays everywhere. XHamster, for one, offers every quality twice —
+    AVC1 and AV1 — and AV1 was listed first."""
+    return (f.get("vcodec") or "").lower().startswith(("av01", "av1"))
+
+
 def get_video_formats(url):
     opts = build_ydl_opts({"skip_download": True}, url=url)
     try:
@@ -3534,7 +3542,13 @@ def get_video_formats(url):
                         "filesize_mb": round(size_b / 1048576, 2) if size_b else 0,
                         "tbr": f.get("tbr", 0),
                     })
-                fmts.sort(key=lambda x: x["height"] or 0, reverse=True)
+                # Never offer AV1 when anything else exists (see _is_av1), and rank
+                # by height then bitrate so the first entry — which the UI
+                # pre-selects — is the best *compatible* one. It used to be sorted
+                # by height only, leaving the original site order among ties, which
+                # put the AV1 variant of each quality ahead of its AVC1 twin.
+                fmts = [x for x in fmts if not _is_av1(x)] or fmts
+                fmts.sort(key=lambda x: (x["height"] or 0, x["tbr"] or 0), reverse=True)
                 return {"title": info.get("title", ""), "uploader": info.get("uploader", ""),
                         "duration": info.get("duration", 0), "thumbnail": info.get("thumbnail", ""),
                         "formats": fmts}
@@ -3599,7 +3613,12 @@ def download_task(task_id, url, format_id, out_dir):
         # falls through to plain "best" if resolution fails for any reason.
         format_id = _pick_safe_youporn_format(url) or format_id
 
+    # format_sort: among otherwise-equal candidates (and for the "best"/"best[height<=N]"
+    # selectors the UI sends), prefer H.264 over AV1/VP9/HEVC so the saved file
+    # plays in any ordinary player. An explicit format_id from the picker is
+    # unaffected; if a site only has non-H.264 streams, those are still used.
     opts = build_ydl_opts({"format": format_id,
+                            "format_sort": ["vcodec:h264"],
                             "outtmpl": os.path.join(out_dir, "%(title)s_%(id)s.%(ext)s"),
                             "progress_hooks": [hook], "merge_output_format": "mp4"}, url=url)
     try:
@@ -4449,7 +4468,10 @@ def preview_video():
                 and f.get("url")
                 and not _is_broken_youporn_direct(info, f)
             ]
-            # Sort descending by height then bitrate → best quality first
+            # Sort descending by height then bitrate → best quality first. AV1 only
+            # as a last resort (see _is_av1) — it's the variant most likely to
+            # stutter or not play at all on phones/older hardware.
+            combined = [f for f in combined if not _is_av1(f)] or combined
             combined.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
 
             if not combined:
