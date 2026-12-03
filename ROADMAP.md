@@ -98,6 +98,7 @@ Project status and next steps. Kept alongside [README.md](README.md) (which docu
 - SSRF on the routes taking a free URL (audit SEG-02) — `/api/preview`, `/api/formats` and `/api/download/start` handed any user URL to yt-dlp, so the server could be aimed at localhost/LAN/cloud metadata; now `_check_public_url()` rejects non-http(s) URLs and any host resolving to a non-public address. Redirects followed afterwards aren't re-checked
 - Downloads also being pushed to the phone's own storage — the quality picker auto-opened the finished file in the browser (`window.open` on `/api/download/file/…`), fine on a desktop that *is* the server but on a phone it saved a second copy to the device on top of the server folder; first fixed for link/share downloads only, then for every download from the picker (single downloads from search results had the same problem). Now server-only, with a manual "Baixar no aparelho" link kept
 - Quality-picker download stuck polling `/api/download/progress/undefined` when `/api/download/start` returned an error — now shows the error
+- Downloads coming out as AV1 (doesn't play properly in ordinary players) — XHamster offers each quality as both AVC1 and AV1 and the picker listed AV1 first, which the UI pre-selects. AV1 is no longer listed when alternatives exist, the list is ranked by height then bitrate, downloads use `format_sort: ["vcodec:h264"]`, and the in-browser preview avoids AV1 too. Nothing is transcoded: files already saved keep their codec, and a site offering only AV1 still yields AV1
 
 ---
 
