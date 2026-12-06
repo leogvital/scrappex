@@ -1223,17 +1223,17 @@ def _xh_extract_entities(node, only_subscribed, out, depth=0):
 
 
 def _xh_fetch_subscriptions(cookies):
-    """Returns (creators, error, diag). `diag` is a short description of the page
+    """Returns (creators, error, diag, authorized). `diag` is a short description of the page
     structure, only filled when nothing could be extracted from an authorized
     page — the real logged-in markup couldn't be inspected when this was written
     (no account available), so a mismatch needs to be diagnosable from the UI."""
     try:
         data = _xh_get_initials("https://xhamster.com/my/subscriptions", cookies)
     except Exception as ex:
-        return [], f"Erro ao acessar a página de inscrições do XHamster: {ex}", None
+        return [], f"Erro ao acessar a página de inscrições do XHamster: {ex}", None, False
     page = data.get("subscriptionsPageComponent") or {}
     if not page.get("isUserAuthorized"):
-        return [], "Sessão do XHamster inválida ou expirada — cole os cookies de novo.", None
+        return [], "Sessão do XHamster inválida ou expirada — cole os cookies de novo.", None, False
 
     found = {}
     _xh_extract_entities(data, True, found)
@@ -1268,9 +1268,9 @@ def _xh_fetch_subscriptions(cookies):
 
     creators = sorted(found.values(), key=lambda e: e["name"].lower())
     if creators:
-        return creators, None, None
+        return creators, None, None, True
     diag = "chaves: " + ", ".join(list(data.keys())[:12]) + " | subscriptionsPageComponent: " + ", ".join(list(page.keys())[:12])
-    return [], "Nenhuma inscrição encontrada nessa conta.", diag
+    return [], "Nenhuma inscrição encontrada nessa conta.", diag, True
 
 
 # ── XHamster video page ("página do vídeo" in the UI) ────────────────────────
@@ -1376,7 +1376,7 @@ def xhamster_subscriptions():
     cookies = _xh_load_cookies()
     if not cookies:
         return jsonify({"has_cookies": False, "creators": []})
-    creators, err, diag = _xh_fetch_subscriptions(cookies)
+    creators, err, diag, _ = _xh_fetch_subscriptions(cookies)
     return jsonify({"has_cookies": True, "creators": creators, "error": err, "diag": diag})
 
 
@@ -1386,12 +1386,23 @@ def xhamster_save_cookies():
     if not cookies:
         return jsonify({"success": False, "error": "Nenhum cookie do xhamster.com encontrado no texto colado."})
     # Verify before keeping: the subscriptions page reports isUserAuthorized.
-    creators, err, diag = _xh_fetch_subscriptions(cookies)
-    if err and "inválida ou expirada" in err:
+    creators, err, _, authorized = _xh_fetch_subscriptions(cookies)
+    if not authorized:
         return jsonify({"success": False, "error": err})
-    fd = os.open(_XH_COOKIES_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o660)
-    with os.fdopen(fd, "w") as f:
-        json.dump(cookies, f)
+    from tempfile import NamedTemporaryFile
+    temp_path = None
+    try:
+        with NamedTemporaryFile(mode="w", dir=os.path.dirname(_XH_COOKIES_FILE),
+                                delete=False) as f:
+            temp_path = f.name
+            os.chmod(temp_path, 0o660)
+            json.dump(cookies, f)
+        os.replace(temp_path, _XH_COOKIES_FILE)
+    except OSError:
+        return jsonify({"success": False, "error": "Não foi possível salvar a sessão do XHamster."}), 500
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
     return jsonify({"success": True, "message": f"{len(cookies)} cookies salvos.", "count": len(creators)})
 
 
@@ -1401,6 +1412,8 @@ def xhamster_logout():
         os.remove(_XH_COOKIES_FILE)
     except FileNotFoundError:
         pass
+    except OSError:
+        return jsonify({"success": False, "error": "Não foi possível remover a sessão do XHamster."}), 500
     return jsonify({"success": True})
 
 

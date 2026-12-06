@@ -257,6 +257,8 @@ Clicking an XHamster result's **title** (Home, Busca, creator lists and the XHam
 
 Validated with Flask's test client against the live site (video + 11 related parsed; non-XHamster, loopback, creator-page and lookalike-domain URLs all rejected with 400) and Playwright against a scratch copy using the real site: titles are links on the grid, the page opens with the player present and **paused** (no `autoplay`), related cards render in a 2-column grid with no play button, selecting one shows the bulk bar, clicking a related title goes to "Página 2", **Baixar** opens the quality picker above the page, "← Voltar" returns to page 1, the browser back button closes the view with the results grid still there, no JS errors.
 
+Leaving an XHamster tab or creator view discards pending search and pagination responses for that view. The browser’s Back and Forward buttons restore the video page stack for the selected history entry. The sticky Back bar stays above the related-video selection boxes while scrolling. Imported cookies replace the stored session only after XHamster confirms authorization, including for accounts with no subscriptions. If session removal fails, the subscriptions panel stays open and displays the error.
+
 ### xFree — Selenium (home and search)
 Scrapes xfree.com (Vue.js/Nuxt SSR) via headless Chrome, for both Home and Search.
 

@@ -257,6 +257,8 @@ Clicar no **título** de um resultado do XHamster (Home, Busca, listas de criado
 
 Validado com o test client do Flask contra o site de verdade (vídeo + 11 indicados lidos; URLs que não são do XHamster, loopback, página de criador e domínio parecido rejeitadas com 400) e Playwright contra uma cópia isolada usando o site real: os títulos são links na grade, a página abre com o player presente e **pausado** (sem `autoplay`), os cards dos indicados renderizam numa grade de 2 colunas sem botão de play, selecionar um mostra a barra de lote, clicar num título de indicado vai pra "Página 2", **Baixar** abre o seletor de qualidade por cima da página, "← Voltar" volta pra página 1, o botão voltar do navegador fecha a tela com a grade de resultados ainda lá, sem erros de JS.
 
+Ao sair de uma aba do XHamster ou da tela de um criador, o app descarta as respostas pendentes de busca e paginação daquela tela. Os botões Voltar e Avançar do navegador restauram a pilha de páginas de vídeo da entrada selecionada no histórico. A tarja fixa de Voltar fica acima das caixas de seleção dos vídeos indicados durante a rolagem. Os cookies importados só substituem a sessão salva após o XHamster confirmar a autorização, inclusive para contas sem inscrições. Se a remoção da sessão falhar, o painel de inscrições continua aberto e mostra o erro.
+
 ### xFree — Selenium (home e busca)
 Scraping do xfree.com (Vue.js/Nuxt SSR) via Chrome headless, para Home e Busca.
 

@@ -1607,7 +1607,7 @@
 
       return (
         <div ref={scrollRef} style={{position:"fixed",inset:0,zIndex:400,background:"var(--bg)",overflowY:"auto",paddingBottom:checked.size?84:24}}>
-          <div style={{position:"sticky",top:0,zIndex:5,background:"var(--bg)",borderBottom:"1px solid var(--border)",padding:"10px 16px",display:"flex",alignItems:"center",gap:12}}>
+          <div style={{position:"sticky",top:0,zIndex:20,background:"var(--bg)",borderBottom:"1px solid var(--border)",padding:"10px 16px",display:"flex",alignItems:"center",gap:12}}>
             <button onClick={onBack}
               style={{display:"flex",alignItems:"center",gap:6,background:"none",border:"1px solid var(--border-2)",borderRadius:9999,color:"var(--text)",fontSize:13,padding:"6px 14px",cursor:"pointer",fontWeight:600,flexShrink:0}}>
               ← Voltar
@@ -1706,6 +1706,13 @@
         if(d && d.success) setText(""); else setMsg((d&&d.error)||"Erro ao salvar.");
       }
 
+      async function logout(){
+        setBusy(true); setMsg("");
+        const d = await onLogout();
+        setMsg(d.success ? "" : d.error);
+        setBusy(false);
+      }
+
       const box = {padding:"12px 14px",background:"rgba(29,155,240,.06)",border:"1px solid rgba(29,155,240,.2)",borderRadius:10,fontSize:12,color:"var(--text-2)",lineHeight:1.6};
       if(subs===null) return <div style={{display:"flex",justifyContent:"center",padding:20}}><Spin size={22}/></div>;
 
@@ -1729,14 +1736,14 @@
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10,gap:8}}>
             <span style={{fontSize:12,color:"var(--text-2)"}}>{list.length} inscrição(ões)</span>
             <span style={{display:"flex",gap:12}}>
-              <button onClick={onReload} style={{background:"none",border:"none",color:"#1d9bf0",cursor:"pointer",fontSize:12,padding:0}}>↻ Atualizar</button>
-              <button onClick={onLogout} style={{background:"none",border:"none",color:"var(--text-2)",cursor:"pointer",fontSize:12,padding:0}}>Remover sessão</button>
+              <button onClick={onReload} disabled={busy} style={{background:"none",border:"none",color:"#1d9bf0",cursor:"pointer",fontSize:12,padding:0}}>↻ Atualizar</button>
+              <button onClick={logout} disabled={busy} style={{background:"none",border:"none",color:"var(--text-2)",cursor:"pointer",fontSize:12,padding:0}}>Remover sessão</button>
             </span>
           </div>
-          {subs.error&&(
+          {(msg||subs.error)&&(
             <div style={{...box,borderColor:"rgba(244,33,46,.3)",background:"rgba(244,33,46,.06)",color:"#f4212e",marginBottom:10}}>
-              {subs.error}
-              {subs.diag&&<div style={{marginTop:6,fontFamily:"monospace",fontSize:11,color:"var(--text-2)",wordBreak:"break-all"}}>{subs.diag}</div>}
+              {msg||subs.error}
+              {!msg&&subs.diag&&<div style={{marginTop:6,fontFamily:"monospace",fontSize:11,color:"var(--text-2)",wordBreak:"break-all"}}>{subs.diag}</div>}
             </div>
           )}
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(130px,1fr))",gap:10}}>
@@ -2257,7 +2264,7 @@
       const [showLink,    setShowLink]    = useState(false);
       const [xhSubs,      setXhSubs]      = useState(null);   // null = not loaded | {has_cookies, creators, error?, diag?}
       const [xhOpenText,  setXhOpenText]  = useState("");
-      const [xhStack,     setXhStack]     = useState([]);   // XHamster video pages, newest last
+      const [xhStack,     setXhStack]     = useState(()=>window.history.state?.xhVideoStack||[]);   // XHamster video pages, newest last
       const [xhCreatorName,setXhCreatorName]=useState("");
 
       // Easter egg: click the header logo 7× within 2s of the last click.
@@ -2331,16 +2338,21 @@
         }catch{ return {success:false,error:"Erro de conexão."}; }
       }
       async function logoutXh(){
-        try{ await fetch(API+"/xhamster/logout",{method:"POST"}); }catch{}
-        setXhSubs({has_cookies:false,creators:[]});
+        try{
+          const r = await fetch(API+"/xhamster/logout",{method:"POST"});
+          const d = await r.json();
+          if(!r.ok||!d.success) return {success:false,error:d.error||"Não foi possível remover a sessão."};
+          setXhSubs({has_cookies:false,creators:[]});
+          return {success:true};
+        }catch{ return {success:false,error:"Erro de conexão ao remover a sessão."}; }
       }
-      function clearXhView(){ setResults([]); setHasMore(false); setSearchId(null); setErr(""); clearChecked(); }
+      function clearXhView(){ resetSearchRequest(); setResults([]); setHasMore(false); setSearchId(null); setErr(""); clearChecked(); }
       function showXhSubs(){
         setType("subs"); setQuery(""); clearXhView();
         if(xhSubs===null) loadXhSubs();
       }
       function openXhCreator(entity, name){
-        const e=(entity||"").trim(); if(!e) return;
+        const e=(entity||"").trim(); if(!e||searching) return;
         setXhCreatorName(name||""); setType("creator"); setQuery(e);
         search({platform:"xhamster", type:"creator", query:e});
       }
@@ -2350,15 +2362,16 @@
       // all do the same thing (pop one level) instead of leaving the app.
       function openXhVideo(v){
         if(!v||!v.url) return;
-        setXhStack(st=>[...st,{id:v.id,url:v.url,title:v.title,thumbnail:v.thumbnail,duration:v.duration,view_count:v.view_count}]);
-        try{ window.history.pushState({xhPage:true},""); }catch{}
+        const stack = [...xhStack,{id:v.id,url:v.url,title:v.title,thumbnail:v.thumbnail,duration:v.duration,view_count:v.view_count}];
+        window.history.pushState({...window.history.state,xhVideoStack:stack},"");
+        setXhStack(stack);
       }
       function xhBack(){
         if(!xhStack.length) return;
         try{ window.history.back(); }catch{ setXhStack(st=>st.slice(0,-1)); }
       }
       useEffect(()=>{
-        const onPop = ()=>setXhStack(st=>st.length?st.slice(0,-1):st);
+        const onPop = event=>setXhStack(event.state?.xhVideoStack||[]);
         window.addEventListener("popstate", onPop);
         return ()=>window.removeEventListener("popstate", onPop);
       },[]);
@@ -2602,12 +2615,23 @@
       // reconnects to a search that kept running the whole time.
       const SEARCH_TASK_KEY = "scrapperx_search_task";
       const searchTaskIvRef = useRef(null);
+      const searchRequestVersion = useRef(0);
+
+      function resetSearchRequest(){
+        searchRequestVersion.current++;
+        clearInterval(searchTaskIvRef.current);
+        searchTaskIvRef.current = null;
+        try{ localStorage.removeItem(SEARCH_TASK_KEY); }catch{}
+        setSearching(false);
+        setLoadingMore(false);
+      }
 
       function pollSearchTask(taskId, meta){
         if (searchTaskIvRef.current) clearInterval(searchTaskIvRef.current);
-        searchTaskIvRef.current = setInterval(async()=>{
+        const interval = setInterval(async()=>{
           try{
             const t = await (await fetch(API+"/search/task/"+taskId)).json();
+            if(searchTaskIvRef.current!==interval) return;
             if (t.status==="not_found"){
               clearInterval(searchTaskIvRef.current); searchTaskIvRef.current=null;
               localStorage.removeItem(SEARCH_TASK_KEY);
@@ -2631,6 +2655,7 @@
             setSearching(false);
           }catch{ /* transient poll failure — the interval just tries again next tick */ }
         }, 1500);
+        searchTaskIvRef.current = interval;
       }
 
       async function search(overrides){
@@ -2657,6 +2682,8 @@
                         : _httpPlatforms.includes(ePlatform) ? eType!=="home"
                         : true;
         if(needQuery&&!eQuery.trim()) return;
+        resetSearchRequest();
+        const version = searchRequestVersion.current;
         setSearching(true); setErr(""); setResults([]); setHasMore(false); setSearchId(null); clearChecked();
         try{
           const body = ePlatform==="x"
@@ -2677,26 +2704,35 @@
                           ? {query:(eType==="home"?"":eQuery.trim()),platform:ePlatform,type:eType,count}
                           : {query:(eType==="home"?"":eQuery.trim()),platform:ePlatform,type:eType,sort:(eType==="creator"?"newest":siteSort),duration:(eType==="creator"?"any":siteDuration),category:eCategory,count};
           const r=await fetch(API+"/search/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-          const {task_id}=await r.json();
+          const {task_id,error}=await r.json();
+          if(searchRequestVersion.current!==version) return;
+          if(!r.ok||!task_id){ setErr(error||"Não foi possível iniciar a busca."); setSearching(false); return; }
           const meta = {platform:ePlatform, type:eType, query:eQuery.trim(), category:eCategory};
           localStorage.setItem(SEARCH_TASK_KEY, JSON.stringify({taskId:task_id, meta}));
           pollSearchTask(task_id, meta);
-        }catch{ setErr("Erro de conexão."); setSearching(false); }
+        }catch{
+          if(searchRequestVersion.current===version){ setErr("Erro de conexão."); setSearching(false); }
+        }
       }
 
       async function loadMore(){
         if(!searchId||loadingMore) return;
+        const version = searchRequestVersion.current;
         setLoadingMore(true); setErr("");
         try{
           const r=await fetch(API+"/search/more",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({search_id:searchId,count})});
           const d=await r.json();
+          if(searchRequestVersion.current!==version) return;
           if(d.error){ setErr(d.error); setHasMore(false); }
           else{
             setResults(prev=>[...prev,...(d.results||[])]);
             setHasMore(!!d.has_more);
           }
-        }catch{ setErr("Erro de conexão."); }
-        setLoadingMore(false);
+        }catch{
+          if(searchRequestVersion.current===version) setErr("Erro de conexão.");
+        }finally{
+          if(searchRequestVersion.current===version) setLoadingMore(false);
+        }
       }
 
       // "Buscar em tudo" — runs the same query against every platform, one at
@@ -2941,6 +2977,7 @@
                   const active = p.id==="all" ? searchAllMode : (!searchAllMode && platform===p.id);
                   return (
                     <button key={p.id} onClick={()=>{
+                        if(platform==="xhamster") clearXhView();
                         if(p.id==="all"){ setSearchAllMode(true); setAllErr(""); clearChecked(); return; }
                         setSearchAllMode(false);
                         setPlatform(p.id);setResults([]);setErr("");setSearchId(null);setSiteSort("relevance");setSiteDuration("any");setXfCategory("straight");setPhCategory("straight");setSiteCategory("straight");setYpCategory("straight");setT8Category("straight");setTzCategory("straight");setEpCategory("straight");setType("home");clearCheckedAll();
@@ -3479,7 +3516,8 @@
                     <button key={t.id}
                       onClick={()=>{
                         if(t.id==="subs"){ showXhSubs(); return; }
-                        if(type==="subs"||type==="creator"){ setQuery(""); clearXhView(); }
+                        if(type==="subs"||type==="creator") setQuery("");
+                        if(platform==="xhamster"&&type!==t.id) clearXhView();
                         setType(t.id);
                       }}
                       style={{flex:1,padding:"8px 4px",borderRadius:8,border:"none",
