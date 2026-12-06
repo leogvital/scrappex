@@ -263,7 +263,7 @@ Ao sair de uma aba do XHamster ou da tela de um criador, o app descarta as respo
 
 Clique no título de um resultado na Home, na Busca ou no “🌐 Tudo” para abrir a mesma página de vídeo usada pelo XHamster. O player abre pausado, e a grade de indicados permite baixar vídeos individualmente ou em lote. Abrir outro título adiciona um nível ao histórico do navegador. Voltar e Avançar restauram a página correspondente, e a tarja fixa de Voltar fica acima das caixas de seleção dos cards.
 
-XVideos e XNXX incluem as recomendações em `video_related`. A do Pornhub inclui a lista em `relatedVideosListing`. O servidor lê a lista da página pública, e o navegador exibe os vídeos em lotes de 24 ao rolar ou usar “Carregar mais”.
+XVideos e XNXX incluem as recomendações em `video_related`. A do Pornhub inclui a lista em `relatedVideosListing`. O servidor lê a lista da página pública, e o navegador exibe os vídeos em lotes de 24 ao rolar ou usar “Carregar mais”. A Home e a Busca do XVideos podem incluir segmentos extras nos links. A consulta de indicados acompanha os redirecionamentos entre páginas de vídeo do próprio XVideos.
 
 ### xFree — Selenium (home e busca)
 Scraping do xfree.com (Vue.js/Nuxt SSR) via Chrome headless, para Home e Busca.

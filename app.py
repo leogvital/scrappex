@@ -1621,7 +1621,7 @@ def _parse_pornhub_cards(html):
 
 
 _EMBEDDED_RELATED_PATHS = {
-    "xvideos": r"/video\.([a-z0-9]+)/[^/?#]+",
+    "xvideos": r"/video\.([a-z0-9]+)(?:/[^/?#]+)+/?",
     "xnxx": r"/video-([a-z0-9]+)/[^/?#]+",
 }
 
@@ -1665,7 +1665,7 @@ def video_page(site):
     """Return the related list embedded in the platform's public video page."""
     import re
     import requests
-    from urllib.parse import parse_qs, urlparse
+    from urllib.parse import parse_qs, urljoin, urlparse
 
     body = request.get_json(silent=True)
     url = body.get("url") if isinstance(body, dict) else None
@@ -1686,8 +1686,18 @@ def video_page(site):
     if not canonical:
         return jsonify({"error": "Link de vídeo inválido para esta plataforma."}), 400
 
+    page_url = canonical
     try:
-        response = requests.get(canonical, headers=_SITE_HEADERS, timeout=20, allow_redirects=False)
+        for _ in range(5):
+            response = requests.get(page_url, headers=_SITE_HEADERS, timeout=20, allow_redirects=False)
+            if site != "xvideos" or not response.is_redirect:
+                break
+            target = urlparse(urljoin(page_url, response.headers["Location"]))
+            if target.netloc != "www.xvideos.com" or target.scheme not in ("http", "https"):
+                break
+            if not re.fullmatch(_EMBEDDED_RELATED_PATHS[site], target.path):
+                break
+            page_url = "https://www.xvideos.com" + target.path
         if response.status_code != 200:
             return jsonify({"error": "A plataforma não retornou a página do vídeo."}), 502
         if site in _EMBEDDED_RELATED_PATHS:
@@ -1699,7 +1709,7 @@ def video_page(site):
     except (requests.RequestException, ValueError):
         return jsonify({"error": "Não foi possível carregar os vídeos indicados."}), 502
 
-    unique = {item["id"]: item for item in related if item["url"] != canonical}
+    unique = {item["id"]: item for item in related if item["url"] not in (canonical, page_url)}
     return jsonify({"related": _mark_downloaded(list(unique.values()))})
 
 

@@ -263,7 +263,7 @@ Leaving an XHamster tab or creator view discards pending search and pagination r
 
 Click a result title in Home, Search, or “🌐 Tudo” to open the same video page used by XHamster. The player opens paused, and the related grid supports individual and bulk downloads. Opening another title adds a level to the browser history. Back and Forward restore the corresponding page, and the fixed Back bar stays above the card selection boxes.
 
-XVideos and XNXX embed their recommendations in `video_related`. The Pornhub page embeds them in `relatedVideosListing`. The server reads each list from the public video page, and the browser displays it in batches of 24 as you scroll or use “Carregar mais”.
+XVideos and XNXX embed their recommendations in `video_related`. The Pornhub page embeds them in `relatedVideosListing`. The server reads each list from the public video page, and the browser displays it in batches of 24 as you scroll or use “Carregar mais”. XVideos Home and Search can include extra path segments in their video links. The related-video lookup follows their redirects within the XVideos video pages.
 
 ### xFree — Selenium (home and search)
 Scrapes xfree.com (Vue.js/Nuxt SSR) via headless Chrome, for both Home and Search.
