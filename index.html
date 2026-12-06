@@ -101,7 +101,7 @@
 
     // Shared platform label map — used by VideoCard's badge in "buscar em
     // tudo" results and by the search-history labels inside App.
-    const VIDEO_PAGE_PLATFORMS = new Set(["xhamster","xvideos","pornhub"]);
+    const VIDEO_PAGE_PLATFORMS = new Set(["xhamster","xvideos","pornhub","xnxx"]);
     const PLATFORM_LABEL = {x:"𝕏",xhamster:"xHamster",xvideos:"XVideos",xfree:"xFree",pornhub:"Pornhub",xnxx:"XNXX",tnaflix:"TNAFlix",redtube:"RedTube",youporn:"YouPorn",tube8:"Tube8",thumbzilla:"Thumbzilla",eporner:"Eporner",youjizz:"YouJizz",nuvid:"Nuvid",hellporno:"HellPorno",anyporn:"AnyPorn",anysex:"AnySex",all:"🌐 Tudo"};
 
     const Spin = ({size=20,color="#1d9bf0"}) => (
@@ -1565,7 +1565,7 @@
         return ()=>{ dead = true; };
       },[pageKey]);
 
-      // XVideos and Pornhub embed the full related list. XHamster fetches each
+      // XVideos, Pornhub and XNXX embed the full related list. XHamster fetches each
       // batch from its paging API and stops after two batches add nothing new.
       async function loadMore(){
         if(!paging||!paging.has_more||loadingMore) return;
@@ -3111,7 +3111,7 @@
               {platform==="xnxx"&&(
                 <div className="tabsbar" style={{display:"flex",gap:5,marginBottom:16,background:"var(--bg-input)",padding:4,borderRadius:10,border:"1px solid var(--border)"}}>
                   {[{id:"home",label:"🏠 Home"},{id:"search",label:"🔍 Busca"}].map(t=>(
-                    <button key={t.id} onClick={()=>setType(t.id)}
+                    <button key={t.id} onClick={()=>{ if(type!==t.id) clearSearchView(); setType(t.id); }}
                       style={{flex:1,padding:"8px 4px",borderRadius:8,border:"none",
                         background:type===t.id?"rgba(29,155,240,.15)":"transparent",
                         color:type===t.id?"#1d9bf0":"var(--text-2)",fontSize:12,fontWeight:type===t.id?700:400,

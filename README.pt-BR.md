@@ -259,11 +259,11 @@ Validado com o test client do Flask contra o site de verdade (vídeo + 11 indica
 
 Ao sair de uma aba do XHamster ou da tela de um criador, o app descarta as respostas pendentes de busca e paginação daquela tela. Os botões Voltar e Avançar do navegador restauram a pilha de páginas de vídeo da entrada selecionada no histórico. A tarja fixa de Voltar fica acima das caixas de seleção dos vídeos indicados durante a rolagem. Os cookies importados só substituem a sessão salva após o XHamster confirmar a autorização, inclusive para contas sem inscrições. Se a remoção da sessão falhar, o painel de inscrições continua aberto e mostra o erro.
 
-### XVideos e Pornhub — Página do vídeo
+### XVideos, Pornhub e XNXX — Página do vídeo
 
 Clique no título de um resultado na Home, na Busca ou no “🌐 Tudo” para abrir a mesma página de vídeo usada pelo XHamster. O player abre pausado, e a grade de indicados permite baixar vídeos individualmente ou em lote. Abrir outro título adiciona um nível ao histórico do navegador. Voltar e Avançar restauram a página correspondente, e a tarja fixa de Voltar fica acima das caixas de seleção dos cards.
 
-A página do XVideos inclui as recomendações em `video_related`. A do Pornhub inclui a lista em `relatedVideosListing`. O servidor lê a lista da página pública, e o navegador exibe os vídeos em lotes de 24 ao rolar ou usar “Carregar mais”.
+XVideos e XNXX incluem as recomendações em `video_related`. A do Pornhub inclui a lista em `relatedVideosListing`. O servidor lê a lista da página pública, e o navegador exibe os vídeos em lotes de 24 ao rolar ou usar “Carregar mais”.
 
 ### xFree — Selenium (home e busca)
 Scraping do xfree.com (Vue.js/Nuxt SSR) via Chrome headless, para Home e Busca.

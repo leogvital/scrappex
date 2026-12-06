@@ -1620,7 +1620,13 @@ def _parse_pornhub_cards(html):
     return results
 
 
-def _parse_xvideos_related(html):
+_EMBEDDED_RELATED_PATHS = {
+    "xvideos": r"/video\.([a-z0-9]+)/[^/?#]+",
+    "xnxx": r"/video-([a-z0-9]+)/[^/?#]+",
+}
+
+
+def _parse_embedded_related(html, site):
     import re
     from html import unescape
 
@@ -1633,17 +1639,22 @@ def _parse_xvideos_related(html):
         if not isinstance(item, dict) or not isinstance(item.get("u"), str):
             continue
         path = item["u"]
-        match = re.fullmatch(r"/video\.([a-z0-9]+)/[^/?#]+", path)
+        match = re.fullmatch(_EMBEDDED_RELATED_PATHS[site], path)
         if not match:
             continue
         duration = str(item.get("d") or "")
-        minutes = re.fullmatch(r"(\d+)\s*min", duration)
+        duration_match = re.fullmatch(r"(?:(\d+)\s*h\s*)?(\d+)\s*(min|sec)", duration)
+        seconds = _parse_duration_str(duration)
+        if duration_match:
+            hours, amount, unit = duration_match.groups()
+            seconds = int(hours or 0) * 3600 + int(amount) * (60 if unit == "min" else 1)
+        video_id = item.get("id") if site == "xnxx" else match[1]
         related.append({
-            "id": match[1],
-            "url": "https://www.xvideos.com" + path,
+            "id": str(video_id or match[1]),
+            "url": f"https://www.{site}.com{path}",
             "title": unescape(item.get("t") or "Vídeo"),
             "thumbnail": item.get("i") or "",
-            "duration": int(minutes[1]) * 60 if minutes else _parse_duration_str(duration),
+            "duration": seconds,
             "view_count": 0,
         })
     return related
@@ -1665,9 +1676,9 @@ def video_page(site):
         host = None
     canonical = None
     if host and parsed.scheme in ("http", "https"):
-        if site == "xvideos" and (host == "xvideos.com" or host.endswith(".xvideos.com")):
-            if re.fullmatch(r"/video\.[a-z0-9]+/[^/?#]+", parsed.path):
-                canonical = "https://www.xvideos.com" + parsed.path
+        if site in _EMBEDDED_RELATED_PATHS and (host == f"{site}.com" or host.endswith(f".{site}.com")):
+            if re.fullmatch(_EMBEDDED_RELATED_PATHS[site], parsed.path):
+                canonical = f"https://www.{site}.com{parsed.path}"
         elif site == "pornhub" and (host == "pornhub.com" or host.endswith(".pornhub.com")):
             key = parse_qs(parsed.query).get("viewkey", [""])[0]
             if parsed.path == "/view_video.php" and re.fullmatch(r"[a-z0-9]+", key):
@@ -1679,8 +1690,8 @@ def video_page(site):
         response = requests.get(canonical, headers=_SITE_HEADERS, timeout=20, allow_redirects=False)
         if response.status_code != 200:
             return jsonify({"error": "A plataforma não retornou a página do vídeo."}), 502
-        if site == "xvideos":
-            related = _parse_xvideos_related(response.text)
+        if site in _EMBEDDED_RELATED_PATHS:
+            related = _parse_embedded_related(response.text, site)
         else:
             listing = re.search(r'<ul\b[^>]*\bid=["\']relatedVideosListing["\'][^>]*>(.*?)</ul>',
                                 response.text, re.DOTALL)
