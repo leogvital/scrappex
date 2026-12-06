@@ -1540,8 +1540,7 @@ def _scrape_pornhub(query, page=1, category="straight"):
     /transgender vertical (trending feed) instead of erroring.
     Returns (results_list, error_or_None).
     """
-    import re, requests, urllib.parse
-    from html import unescape
+    import requests, urllib.parse
 
     cat = _PH_CATEGORY.get(category, _PH_CATEGORY["straight"])
 
@@ -1557,7 +1556,14 @@ def _scrape_pornhub(query, page=1, category="straight"):
     except Exception as ex:
         return [], f"Erro ao acessar Pornhub: {ex}"
 
-    html = r.text
+    results = _parse_pornhub_cards(r.text)
+    return results, (None if results else "Nenhum resultado encontrado.")
+
+
+def _parse_pornhub_cards(html):
+    import re
+    from html import unescape
+
     positions = [m.start() for m in re.finditer(r'class="pcVideoListItem', html)]
     results = []
     for i, start in enumerate(positions):
@@ -1611,7 +1617,79 @@ def _scrape_pornhub(query, page=1, category="straight"):
             "like_count":  0,
         })
 
-    return results, (None if results else "Nenhum resultado encontrado.")
+    return results
+
+
+def _parse_xvideos_related(html):
+    import re
+    from html import unescape
+
+    marker = re.search(r"\bvar\s+video_related\s*=\s*(?=\[)", html)
+    if not marker:
+        return []
+    items, _ = json.JSONDecoder().raw_decode(html, marker.end())
+    related = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("u"), str):
+            continue
+        path = item["u"]
+        match = re.fullmatch(r"/video\.([a-z0-9]+)/[^/?#]+", path)
+        if not match:
+            continue
+        duration = str(item.get("d") or "")
+        minutes = re.fullmatch(r"(\d+)\s*min", duration)
+        related.append({
+            "id": match[1],
+            "url": "https://www.xvideos.com" + path,
+            "title": unescape(item.get("t") or "Vídeo"),
+            "thumbnail": item.get("i") or "",
+            "duration": int(minutes[1]) * 60 if minutes else _parse_duration_str(duration),
+            "view_count": 0,
+        })
+    return related
+
+
+@app.route("/api/video-page/<site>", methods=["POST"])
+def video_page(site):
+    """Return the related list embedded in the platform's public video page."""
+    import re
+    import requests
+    from urllib.parse import parse_qs, urlparse
+
+    body = request.get_json(silent=True)
+    url = body.get("url") if isinstance(body, dict) else None
+    try:
+        parsed = urlparse(url) if isinstance(url, str) else None
+        host = parsed.hostname if parsed else None
+    except ValueError:
+        host = None
+    canonical = None
+    if host and parsed.scheme in ("http", "https"):
+        if site == "xvideos" and (host == "xvideos.com" or host.endswith(".xvideos.com")):
+            if re.fullmatch(r"/video\.[a-z0-9]+/[^/?#]+", parsed.path):
+                canonical = "https://www.xvideos.com" + parsed.path
+        elif site == "pornhub" and (host == "pornhub.com" or host.endswith(".pornhub.com")):
+            key = parse_qs(parsed.query).get("viewkey", [""])[0]
+            if parsed.path == "/view_video.php" and re.fullmatch(r"[a-z0-9]+", key):
+                canonical = "https://pt.pornhub.com/view_video.php?viewkey=" + key
+    if not canonical:
+        return jsonify({"error": "Link de vídeo inválido para esta plataforma."}), 400
+
+    try:
+        response = requests.get(canonical, headers=_SITE_HEADERS, timeout=20, allow_redirects=False)
+        if response.status_code != 200:
+            return jsonify({"error": "A plataforma não retornou a página do vídeo."}), 502
+        if site == "xvideos":
+            related = _parse_xvideos_related(response.text)
+        else:
+            listing = re.search(r'<ul\b[^>]*\bid=["\']relatedVideosListing["\'][^>]*>(.*?)</ul>',
+                                response.text, re.DOTALL)
+            related = _parse_pornhub_cards(listing[1]) if listing else []
+    except (requests.RequestException, ValueError):
+        return jsonify({"error": "Não foi possível carregar os vídeos indicados."}), 502
+
+    unique = {item["id"]: item for item in related if item["url"] != canonical}
+    return jsonify({"related": _mark_downloaded(list(unique.values()))})
 
 
 # ── YouPorn / Tube8 / Thumbzilla — same Aylo-network card template

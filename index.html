@@ -101,6 +101,7 @@
 
     // Shared platform label map — used by VideoCard's badge in "buscar em
     // tudo" results and by the search-history labels inside App.
+    const VIDEO_PAGE_PLATFORMS = new Set(["xhamster","xvideos","pornhub"]);
     const PLATFORM_LABEL = {x:"𝕏",xhamster:"xHamster",xvideos:"XVideos",xfree:"xFree",pornhub:"Pornhub",xnxx:"XNXX",tnaflix:"TNAFlix",redtube:"RedTube",youporn:"YouPorn",tube8:"Tube8",thumbzilla:"Thumbzilla",eporner:"Eporner",youjizz:"YouJizz",nuvid:"Nuvid",hellporno:"HellPorno",anyporn:"AnyPorn",anysex:"AnySex",all:"🌐 Tudo"};
 
     const Spin = ({size=20,color="#1d9bf0"}) => (
@@ -1500,14 +1501,16 @@
     // input rather than a native folder picker: the server has no desktop UI
     // of its own to browse from (it may be headless), so the user supplies
     // the mount path directly (e.g. /media/usb on Linux, D:\Videos on Windows).
-    // XHamster "página do vídeo": the clicked video centered and paused (browser
+    // Shared video page: the clicked video centered and paused (browser
     // player, from /api/preview — nothing autoplays), a manual download button,
     // and the site's related videos below in two columns (select / download /
     // click the title to go one page deeper — no in-card player). `stack` is the
     // navigation trail; "← Voltar" (and the browser/Android back gesture, see
-    // openXhVideo in App) pops one level.
-    function XhVideoPage({ stack, onBack, onOpen, onDownload, bulkFmt, onBulkFmt, onBulk }) {
+    // openVideoPage in App) pops one level.
+    function VideoPage({ stack, onBack, onOpen, onDownload, bulkFmt, onBulkFmt, onBulk }) {
       const cur = stack[stack.length-1];
+      const pagePlatform = cur.platform || "xhamster";
+      const pageKey = pagePlatform + ":" + cur.url;
       const [info,    setInfo]    = useState(null);   // {video, related}
       const [err,     setErr]     = useState("");
       const [pv,      setPv]      = useState("loading"); // "loading" | {url,thumbnail} | {error}
@@ -1520,8 +1523,8 @@
       const sentinelRef = useRef(null);
       const cache       = useRef({});                   // url -> {info, pv, related, paging} so "voltar" is instant
       const lastLoad    = useRef(0);
-      const curUrlRef   = useRef(cur.url);
-      curUrlRef.current = cur.url;
+      const pageKeyRef  = useRef(pageKey);
+      pageKeyRef.current = pageKey;
 
       useEffect(()=>{
         document.body.style.overflow = "hidden";
@@ -1533,7 +1536,7 @@
         setChecked(new Set());
         if(scrollRef.current) scrollRef.current.scrollTop = 0;
         setMoreErr(""); setLoadingMore(false);
-        const hit = cache.current[cur.url];
+        const hit = cache.current[pageKey];
         if(hit && hit.info){
           setInfo(hit.info); setPv(hit.pv||"loading"); setErr("");
           setRelated(hit.related||hit.info.related||[]); setPaging(hit.paging||null);
@@ -1543,34 +1546,44 @@
           setInfo(null); setErr(""); setPv("loading"); setRelated([]); setPaging(null);
         }
         const post = (path)=>fetch(API+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url:cur.url})}).then(r=>r.json());
-        if(!(hit && hit.info)) post("/xhamster/video").then(d=>{
+        if(!(hit && hit.info)) post(pagePlatform==="xhamster" ? "/xhamster/video" : "/video-page/"+pagePlatform).then(d=>{
           if(dead) return;
           if(d.error){ setErr(d.error); return; }
-          const pg = d.related_paging ? {...d.related_paging, has_more: d.related_paging.next_page <= d.related_paging.max_pages} : null;
-          setInfo(d); setRelated(d.related||[]); setPaging(pg);
-          cache.current[cur.url] = {...(cache.current[cur.url]||{}), info:d, related:d.related||[], paging:pg};
+          const items = d.related||[];
+          const initial = pagePlatform==="xhamster" ? items : items.slice(0,24);
+          const pg = d.related_paging
+            ? {...d.related_paging, has_more: d.related_paging.next_page <= d.related_paging.max_pages}
+            : pagePlatform==="xhamster" ? null : {embedded:true, has_more:initial.length<items.length};
+          setInfo(d); setRelated(initial); setPaging(pg);
+          cache.current[pageKey] = {...(cache.current[pageKey]||{}), info:d, related:initial, paging:pg};
         }).catch(()=>{ if(!dead) setErr("Erro de conexão."); });
         post("/preview").then(d=>{
           if(dead) return;
           const v = d.error ? {error:d.error} : {url:d.url, thumbnail:d.thumbnail||null};
-          setPv(v); cache.current[cur.url] = {...(cache.current[cur.url]||{}), pv:v};
+          setPv(v); cache.current[pageKey] = {...(cache.current[pageKey]||{}), pv:v};
         }).catch(()=>{ if(!dead) setPv({error:"Erro de conexão"}); });
         return ()=>{ dead = true; };
-      },[cur.url]);
+      },[pageKey]);
 
-      // Next batch of related videos — the site's own paging API, proxied by
-      // /api/xhamster/related. Dedups against what's already listed (page 1 of
-      // the API overlaps the embedded batch) and gives up after two batches in a
-      // row add nothing new, so a misbehaving page can't loop forever.
+      // XVideos and Pornhub embed the full related list. XHamster fetches each
+      // batch from its paging API and stops after two batches add nothing new.
       async function loadMore(){
         if(!paging||!paging.has_more||loadingMore) return;
-        const url = cur.url, seen = new Set(related.map(v=>v.id));
-        setLoadingMore(true); setMoreErr(""); lastLoad.current = Date.now();
+        lastLoad.current = Date.now();
+        if(paging.embedded){
+          const all = info.related.slice(0,related.length+24);
+          const next = {...paging, has_more:all.length<info.related.length};
+          setRelated(all); setPaging(next);
+          cache.current[pageKey] = {...cache.current[pageKey], related:all, paging:next};
+          return;
+        }
+        const seen = new Set(related.map(v=>v.id));
+        setLoadingMore(true); setMoreErr("");
         try{
           const r = await fetch(API+"/xhamster/related",{method:"POST",headers:{"Content-Type":"application/json"},
             body:JSON.stringify({video_id:paging.video_id,page:paging.next_page,params:paging.params})});
           const d = await r.json();
-          if(curUrlRef.current!==url) return;            // navigated away meanwhile
+          if(pageKeyRef.current!==pageKey) return;            // navigated away meanwhile
           if(d.error){ setMoreErr(d.error); setLoadingMore(false); return; }
           const fresh = (d.related||[]).filter(v=>!seen.has(v.id));
           const streak = fresh.length ? 0 : (paging.empty_streak||0)+1;
@@ -1578,9 +1591,9 @@
                       has_more: !!d.has_more && streak<2};
           const all = [...related, ...fresh];
           setRelated(all); setPaging(np);
-          cache.current[url] = {...(cache.current[url]||{}), related:all, paging:np};
-        }catch{ if(curUrlRef.current===url) setMoreErr("Erro de conexão."); }
-        if(curUrlRef.current===url) setLoadingMore(false);
+          cache.current[pageKey] = {...(cache.current[pageKey]||{}), related:all, paging:np};
+        }catch{ if(pageKeyRef.current===pageKey) setMoreErr("Erro de conexão."); }
+        if(pageKeyRef.current===pageKey) setLoadingMore(false);
       }
       const loadMoreRef = useRef(loadMore); loadMoreRef.current = loadMore;
 
@@ -1599,7 +1612,7 @@
         },{root, rootMargin:"500px"});
         io.observe(el);
         return ()=>{ io.disconnect(); clearTimeout(timer); };
-      },[related.length, paging?.has_more, loadingMore, moreErr, cur.url]);
+      },[related.length, paging?.has_more, loadingMore, moreErr, pageKey]);
 
       const video   = {...cur, ...(info?.video||{}), url:cur.url};
       const poster  = video.thumbnail || pv?.thumbnail || undefined;
@@ -1656,7 +1669,7 @@
             <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:13}}>
               {related.map(v=>(
                 <VideoCard key={v.id} video={v} noPlay
-                  onOpenPage={onOpen}
+                  onOpenPage={v=>onOpen(v,pagePlatform)}
                   onSelect={onDownload}
                   isChecked={checked.has(v.id)}
                   onToggleCheck={toggle}/>
@@ -2264,7 +2277,7 @@
       const [showLink,    setShowLink]    = useState(false);
       const [xhSubs,      setXhSubs]      = useState(null);   // null = not loaded | {has_cookies, creators, error?, diag?}
       const [xhOpenText,  setXhOpenText]  = useState("");
-      const [xhStack,     setXhStack]     = useState(()=>window.history.state?.xhVideoStack||[]);   // XHamster video pages, newest last
+      const [videoStack, setVideoStack] = useState(()=>window.history.state?.videoStack||window.history.state?.xhVideoStack||[]);
       const [xhCreatorName,setXhCreatorName]=useState("");
 
       // Easter egg: click the header logo 7× within 2s of the last click.
@@ -2346,9 +2359,9 @@
           return {success:true};
         }catch{ return {success:false,error:"Erro de conexão ao remover a sessão."}; }
       }
-      function clearXhView(){ resetSearchRequest(); setResults([]); setHasMore(false); setSearchId(null); setErr(""); clearChecked(); }
+      function clearSearchView(){ resetSearchRequest(); setResults([]); setHasMore(false); setSearchId(null); setErr(""); clearChecked(); }
       function showXhSubs(){
-        setType("subs"); setQuery(""); clearXhView();
+        setType("subs"); setQuery(""); clearSearchView();
         if(xhSubs===null) loadXhSubs();
       }
       function openXhCreator(entity, name){
@@ -2357,21 +2370,21 @@
         search({platform:"xhamster", type:"creator", query:e});
       }
 
-      // XHamster video page navigation. Each level also pushes a browser-history
+      // Video page navigation. Each level also pushes a browser-history
       // entry, so "← Voltar", the browser back button and the Android back gesture
       // all do the same thing (pop one level) instead of leaving the app.
-      function openXhVideo(v){
+      function openVideoPage(v, site){
         if(!v||!v.url) return;
-        const stack = [...xhStack,{id:v.id,url:v.url,title:v.title,thumbnail:v.thumbnail,duration:v.duration,view_count:v.view_count}];
-        window.history.pushState({...window.history.state,xhVideoStack:stack},"");
-        setXhStack(stack);
+        const stack = [...videoStack,{platform:site,id:v.id,url:v.url,title:v.title,thumbnail:v.thumbnail,duration:v.duration,view_count:v.view_count}];
+        window.history.pushState({...window.history.state,videoStack:stack},"");
+        setVideoStack(stack);
       }
-      function xhBack(){
-        if(!xhStack.length) return;
-        try{ window.history.back(); }catch{ setXhStack(st=>st.slice(0,-1)); }
+      function videoBack(){
+        if(!videoStack.length) return;
+        try{ window.history.back(); }catch{ setVideoStack(st=>st.slice(0,-1)); }
       }
       useEffect(()=>{
-        const onPop = event=>setXhStack(event.state?.xhVideoStack||[]);
+        const onPop = event=>setVideoStack(event.state?.videoStack||event.state?.xhVideoStack||[]);
         window.addEventListener("popstate", onPop);
         return ()=>window.removeEventListener("popstate", onPop);
       },[]);
@@ -2977,7 +2990,7 @@
                   const active = p.id==="all" ? searchAllMode : (!searchAllMode && platform===p.id);
                   return (
                     <button key={p.id} onClick={()=>{
-                        if(platform==="xhamster") clearXhView();
+                        if(VIDEO_PAGE_PLATFORMS.has(platform)) clearSearchView();
                         if(p.id==="all"){ setSearchAllMode(true); setAllErr(""); clearChecked(); return; }
                         setSearchAllMode(false);
                         setPlatform(p.id);setResults([]);setErr("");setSearchId(null);setSiteSort("relevance");setSiteDuration("any");setXfCategory("straight");setPhCategory("straight");setSiteCategory("straight");setYpCategory("straight");setT8Category("straight");setTzCategory("straight");setEpCategory("straight");setType("home");clearCheckedAll();
@@ -3063,7 +3076,7 @@
               {platform==="pornhub"&&(
                 <div className="tabsbar" style={{display:"flex",gap:5,marginBottom:16,background:"var(--bg-input)",padding:4,borderRadius:10,border:"1px solid var(--border)"}}>
                   {[{id:"home",label:"🏠 Home"},{id:"search",label:"🔍 Busca"}].map(t=>(
-                    <button key={t.id} onClick={()=>setType(t.id)}
+                    <button key={t.id} onClick={()=>{ if(type!==t.id) clearSearchView(); setType(t.id); }}
                       style={{flex:1,padding:"8px 4px",borderRadius:8,border:"none",
                         background:type===t.id?"rgba(29,155,240,.15)":"transparent",
                         color:type===t.id?"#1d9bf0":"var(--text-2)",fontSize:12,fontWeight:type===t.id?700:400,
@@ -3517,7 +3530,7 @@
                       onClick={()=>{
                         if(t.id==="subs"){ showXhSubs(); return; }
                         if(type==="subs"||type==="creator") setQuery("");
-                        if(platform==="xhamster"&&type!==t.id) clearXhView();
+                        if(type!==t.id) clearSearchView();
                         setType(t.id);
                       }}
                       style={{flex:1,padding:"8px 4px",borderRadius:8,border:"none",
@@ -3766,7 +3779,7 @@
                 </div>
                 <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))",gap:13}}>
                   {results.map(v=><VideoCard key={v.id} video={v}
-                    onOpenPage={platform==="xhamster"?openXhVideo:undefined}
+                    onOpenPage={VIDEO_PAGE_PLATFORMS.has(platform)?v=>openVideoPage(v,platform):undefined}
                     onSelect={vid=>{setSelVideo(vid);setShowModal(true);}}
                     selected={selVideo?.id===v.id&&showModal}
                     isChecked={checked.has(v.id)}
@@ -3803,7 +3816,7 @@
                 </div>
                 <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))",gap:13}}>
                   {allResults.map((v,i)=><VideoCard key={v._platform+"-"+v.id+"-"+i} video={v}
-                    onOpenPage={v._platform==="xhamster"?openXhVideo:undefined}
+                    onOpenPage={VIDEO_PAGE_PLATFORMS.has(v._platform)?video=>openVideoPage(video,v._platform):undefined}
                     onSelect={vid=>{setSelVideo(vid);setShowModal(true);}}
                     selected={selVideo?.id===v.id&&showModal}
                     checkKey={v._platform+"-"+v.id}
@@ -3846,8 +3859,8 @@
               onContinue={url=>{ setShowLink(false); openLinkDownload(url); }}/>
           )}
 
-          {xhStack.length>0&&(
-            <XhVideoPage stack={xhStack} onBack={xhBack} onOpen={openXhVideo}
+          {videoStack.length>0&&(
+            <VideoPage stack={videoStack} onBack={videoBack} onOpen={openVideoPage}
               onDownload={vid=>{setSelVideo(vid);setShowModal(true);}}
               bulkFmt={bulkFmt} onBulkFmt={setBulkFmt}
               onBulk={vids=>setBulkTasks(vids.map(v=>({url:v.url,title:v.title,uploader:v.uploader,fmt:bulkFmt})))}/>

@@ -259,6 +259,12 @@ Validated with Flask's test client against the live site (video + 11 related par
 
 Leaving an XHamster tab or creator view discards pending search and pagination responses for that view. The browser’s Back and Forward buttons restore the video page stack for the selected history entry. The sticky Back bar stays above the related-video selection boxes while scrolling. Imported cookies replace the stored session only after XHamster confirms authorization, including for accounts with no subscriptions. If session removal fails, the subscriptions panel stays open and displays the error.
 
+### XVideos and Pornhub — Video page
+
+Click a result title in Home, Search, or “🌐 Tudo” to open the same video page used by XHamster. The player opens paused, and the related grid supports individual and bulk downloads. Opening another title adds a level to the browser history. Back and Forward restore the corresponding page, and the fixed Back bar stays above the card selection boxes.
+
+The XVideos page embeds its recommendations in `video_related`. The Pornhub page embeds them in `relatedVideosListing`. The server reads each list from the public video page, and the browser displays it in batches of 24 as you scroll or use “Carregar mais”.
+
 ### xFree — Selenium (home and search)
 Scrapes xfree.com (Vue.js/Nuxt SSR) via headless Chrome, for both Home and Search.
 
