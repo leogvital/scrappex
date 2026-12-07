@@ -271,6 +271,12 @@ No XHamster, no XVideos e no XNXX, a página do vídeo mostra as tags disponíve
 
 O XHamster lê as tags e o autor de `window.initials` e reutiliza as listas de criadores e canais ou os vídeos públicos do usuário. XVideos e XNXX leem as tags e o autor na página do vídeo e carregam a grade do perfil pela lista paginada da plataforma.
 
+### Páginas de vídeo nas plataformas
+
+Clique no título em qualquer aba para abrir a página do vídeo. Quando o site publica tags e um link público de criador, eles abrem uma busca na mesma plataforma e os vídeos do perfil, respectivamente. Os cards semelhantes exibem a duração quando o site a fornece. Um traço indica duração indisponível.
+
+O X usa as hashtags e a conta da publicação. Os vídeos semelhantes vêm dos resultados atuais, agrupados pelo autor ou por palavras em comum no título. As outras abas priorizam a lista de indicados do site e podem recorrer aos resultados atuais quando essa lista está indisponível. Cada site pode restringir o acesso a perfis ou metadados públicos.
+
 ### xFree — Selenium (home e busca)
 Scraping do xfree.com (Vue.js/Nuxt SSR) via Chrome headless, para Home e Busca.
 

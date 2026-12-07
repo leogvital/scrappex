@@ -1769,12 +1769,192 @@ def _embedded_video_metadata(html, site):
     return list(dict.fromkeys(tags)), creator
 
 
+# Video and profile pages on these platforms expose cards in the site's
+# listing markup. Reuse the same parsers as the Home and Search views.
+_PUBLIC_VIDEO_SITES = {
+    "pornhub": ("pt.pornhub.com", r"/view_video\.php", "videoUploaderBlock", "tagsWrapper"),
+    "tnaflix": ("www.tnaflix.com", r"/(?:[^/]+/)*[^/]*video\d+/?", "badge-video-info", "video-detail-badges"),
+    "redtube": ("www.redtube.com", r"/\d+/?", "video-infobox-uploader-info", "#video_tags_carousel"),
+    "youporn": ("www.youporn.com", r"/watch/\d+(?:/[^/]*)*/?", "submitByLink", "videoTags"),
+    "eporner": ("www.eporner.com", r"/video-[\w-]+(?:/[^/]*)*/?", "vit-uploader", "video-info-tags"),
+    "youjizz": ("www.youjizz.com", r"/videos/[^/]+", "#videoUploader", "video-info"),
+    "nuvid": ("www.nuvid.com", r"/video/\d+(?:/[^/]*)*/?", "add-by", "tags-box"),
+    "anyporn": ("anyporn.com", r"/\d+/?", "username", ""),
+    "anysex": ("pt.anysex.com", r"/(?:shemale/)?video/\d+(?:/[^/]*)*/?", "video-info", "video-tags"),
+    "xfree": ("www.xfree.com", r"/video[^/]*", "video-info", "video-tags"),
+}
+_PUBLIC_PROFILE = r"/(?:users?|channels?|models?|pornstars?|profiles?|members?|performers?|amateur)/[\w%+~-]+(?:/(?:[\w%+~-]+/)?videos(?:/public)?)?/?"
+_PUBLIC_RELATED = {
+    "tnaflix": "additional-related", "redtube": "related_videos_center",
+    "youporn": "tm_relatedVideos", "eporner": "relateddiv", "youjizz": "related",
+    "anyporn": "list_videos_related_videos_items", "anysex": "list_videos_custom_related_sphinx_videos_items",
+}
+
+
+def _public_video_cards(site, html):
+    if site == "youporn":
+        return _parse_youporn_family_cards(html, site)
+    parsers = {
+        "pornhub": _parse_pornhub_cards, "tnaflix": _parse_tnaflix_cards,
+        "redtube": _parse_redtube_cards, "eporner": _parse_eporner_cards,
+        "youjizz": _parse_youjizz_cards, "nuvid": _parse_nuvid_cards,
+        "anyporn": _parse_anyporn_cards, "anysex": _parse_anysex_cards,
+        "xfree": _parse_xfree_blocks,
+    }
+    return parsers[site](html)
+
+
+def _public_page_metadata(site, html):
+    import re
+    from urllib.parse import urlsplit
+    from yt_dlp.utils import (clean_html, extract_attributes, get_element_html_by_class,
+                              get_element_html_by_id, parse_duration)
+
+    def section(selector):
+        if not selector:
+            return ""
+        if selector.startswith("#"):
+            return get_element_html_by_id(selector[1:], html) or ""
+        return get_element_html_by_class(selector, html) or ""
+
+    _, _, profile_selector, tag_selector = _PUBLIC_VIDEO_SITES[site]
+    tags = []
+    creator = None
+    duration = 0
+    for meta in re.findall(r"<meta\b[^>]*>", html, re.IGNORECASE):
+        fields = extract_attributes(meta)
+        key = (fields.get("property") or fields.get("name") or "").lower()
+        value = fields.get("content") or ""
+        if key in ("keywords", "video:tag", "og:video:tag"):
+            tags.extend(t.strip() for t in value.split(",") if t.strip())
+        elif key in ("video:duration", "og:video:duration", "og:duration"):
+            duration = parse_duration(value) or duration
+    for snippet in re.findall(r'<script\b[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', html, re.S | re.I):
+        try:
+            value = json.loads(snippet)
+        except ValueError:
+            continue
+        if isinstance(value, dict) and value.get("@type") == "VideoObject":
+            duration = parse_duration(value.get("duration")) or duration
+            keywords = value.get("keywords") or []
+            tags.extend(keywords.split(",") if isinstance(keywords, str) else keywords if isinstance(keywords, list) else [])
+    for anchor, inner in re.findall(r"(<a\b[^>]*>)(.*?)</a>", section(tag_selector), re.S | re.I):
+        href = extract_attributes(anchor).get("href") or ""
+        if site == "nuvid" or re.search(r"/(?:tags?|porntags|categories|category|video/search)(?:/|\?)|[?&](?:search|what)=", href):
+            name = clean_html(inner)
+            if name:
+                tags.append(name)
+    profile_html = section(profile_selector)
+    for anchor, inner in re.findall(r"(<a\b[^>]*>)(.*?)</a>", profile_html, re.S | re.I):
+        href = extract_attributes(anchor).get("href") or ""
+        path = urlsplit(href).path
+        name = clean_html(inner)
+        if name and re.fullmatch(_PUBLIC_PROFILE, path):
+            creator = {"name": name, "query": path}
+            break
+    clean_tags = [t.strip() for t in tags if isinstance(t, str) and t.strip()]
+    return list(dict.fromkeys(clean_tags))[:40], creator, duration
+
+
+def _is_public_video_host(site, host):
+    # These regional hosts are destinations of the providers' own links.
+    aliases = {"redtube": "www.redtube.com.br", "nuvid": "www.nuvid.club"}
+    return host == f"{site}.com" or host.endswith(f".{site}.com") or host == aliases.get(site)
+
+
+def _get_public_page(site, url, pattern):
+    import re
+    import requests
+    from urllib.parse import urljoin, urlsplit
+
+    for _ in range(5):
+        response = requests.get(url, headers=_SITE_HEADERS, timeout=12, allow_redirects=False)
+        if not response.is_redirect:
+            return response
+        target = urlsplit(urljoin(url, response.headers["Location"]))
+        host = target.hostname or ""
+        if (target.scheme not in ("http", "https") or target.netloc != host
+                or not _is_public_video_host(site, host)
+                or not re.fullmatch(pattern, target.path)):
+            return response
+        url = target.geturl()
+    return response
+
+
+def _scrape_youjizz_creator(profile_path, page):
+    import re
+    import requests
+    from html import unescape
+
+    match = re.fullmatch(r"/profile/[\w%+~-]+/(\d+)/videos/?", profile_path)
+    if not match:
+        return [], "Perfil inválido para esta plataforma."
+    base = "https://www.youjizz.com"
+    headers = {**_SITE_HEADERS, "X-Requested-With": "XMLHttpRequest"}
+    page_size = 24
+    start = (page - 1) * page_size
+    try:
+        index = requests.get(f"{base}/api/socialVideos/{match[1]}", headers=headers,
+                             timeout=12, allow_redirects=False)
+        if index.status_code != 200:
+            return [], "Não foi possível carregar os vídeos deste perfil."
+        ids = index.json()[start:start + page_size]
+        ids = [str(video_id) for video_id in ids if isinstance(video_id, int)]
+        if not ids:
+            return [], None
+        response = requests.get(f"{base}/api/thumbs", params={"ids": "-".join(ids)},
+                                headers=headers, timeout=12, allow_redirects=False)
+        if response.status_code != 200:
+            return [], "Não foi possível carregar os cartões deste perfil."
+        payload = response.json()
+        entries = payload.values() if isinstance(payload, dict) else payload
+        by_id = {str(card.get("record_num")): card for card in entries if isinstance(card, dict)}
+        cards = []
+        for video_id in ids:
+            card = by_id.get(video_id)
+            if not card:
+                continue
+            cards.append({
+                "id": video_id,
+                "url": f"{base}/videos/video-{video_id}.html",
+                "title": unescape(card.get("title") or "Vídeo"),
+                "thumbnail": card.get("thumb_url") or "",
+                "duration": card.get("lengthsec") or 0,
+                "view_count": card.get("views_display") or 0,
+            })
+        return cards, None
+    except (requests.RequestException, ValueError, TypeError, AttributeError):
+        return [], "Não foi possível carregar os vídeos deste perfil."
+
+
+def _scrape_public_creator(site, path, page):
+    import re
+    import requests
+    from urllib.parse import urlencode
+
+    if site == "youjizz":
+        return _scrape_youjizz_creator(path, page)
+    if not re.fullmatch(_PUBLIC_PROFILE, path):
+        return [], "Perfil inválido para esta plataforma."
+    if site in ("pornhub", "eporner", "anysex") and not path.rstrip("/").endswith("/videos"):
+        path = path.rstrip("/") + "/videos"
+    domain = _PUBLIC_VIDEO_SITES[site][0]
+    query = "?" + urlencode({"page": page}) if page > 1 else ""
+    try:
+        response = _get_public_page(site, f"https://{domain}{path}{query}", _PUBLIC_PROFILE)
+        if response.status_code == 200:
+            return [v for v in _public_video_cards(site, response.text) if v.get("url")], None
+    except (requests.RequestException, ValueError):
+        pass
+    return [], "Não foi possível carregar os vídeos deste perfil."
+
+
 @app.route("/api/video-page/<site>", methods=["POST"])
 def video_page(site):
     """Return the related list embedded in the platform's public video page."""
     import re
     import requests
-    from urllib.parse import parse_qs, urljoin, urlparse
+    from urllib.parse import parse_qs, urlparse
 
     body = request.get_json(silent=True)
     url = body.get("url") if isinstance(body, dict) else None
@@ -1792,35 +1972,49 @@ def video_page(site):
             key = parse_qs(parsed.query).get("viewkey", [""])[0]
             if parsed.path == "/view_video.php" and re.fullmatch(r"[a-z0-9]+", key):
                 canonical = "https://pt.pornhub.com/view_video.php?viewkey=" + key
+    if not canonical and site in _PUBLIC_VIDEO_SITES and host and parsed.scheme in ("http", "https"):
+        domain, pattern, _, _ = _PUBLIC_VIDEO_SITES[site]
+        if _is_public_video_host(site, host) and re.fullmatch(pattern, parsed.path):
+            canonical = f"https://{domain}{parsed.path}"
+            if parsed.query:
+                canonical += "?" + parsed.query
     if not canonical:
         return jsonify({"error": "Link de vídeo inválido para esta plataforma."}), 400
 
     page_url = canonical
     try:
-        for _ in range(5):
-            response = requests.get(page_url, headers=_SITE_HEADERS, timeout=20, allow_redirects=False)
-            if site != "xvideos" or not response.is_redirect:
-                break
-            target = urlparse(urljoin(page_url, response.headers["Location"]))
-            if target.netloc != "www.xvideos.com" or target.scheme not in ("http", "https"):
-                break
-            if not re.fullmatch(_EMBEDDED_RELATED_PATHS[site], target.path):
-                break
-            page_url = "https://www.xvideos.com" + target.path
+        if site in _EMBEDDED_RELATED_PATHS:
+            path_pattern = _EMBEDDED_RELATED_PATHS[site]
+        else:
+            path_pattern = _PUBLIC_VIDEO_SITES[site][1]
+        response = _get_public_page(site, page_url, path_pattern)
+        page_url = response.url or page_url
         if response.status_code != 200:
             return jsonify({"error": "A plataforma não retornou a página do vídeo."}), 502
         if site in _EMBEDDED_RELATED_PATHS:
             related = _parse_embedded_related(response.text, site)
-        else:
+        elif site == "pornhub":
             listing = re.search(r'<ul\b[^>]*\bid=["\']relatedVideosListing["\'][^>]*>(.*?)</ul>',
                                 response.text, re.DOTALL)
             related = _parse_pornhub_cards(listing[1]) if listing else []
+        else:
+            from yt_dlp.utils import get_element_html_by_class, get_element_html_by_id
+            selector = _PUBLIC_RELATED.get(site)
+            content = (get_element_html_by_id(selector, response.text)
+                       or get_element_html_by_class(selector, response.text)) if selector else response.text
+            related = _public_video_cards(site, content or response.text)
     except (requests.RequestException, ValueError):
         return jsonify({"error": "Não foi possível carregar os vídeos indicados."}), 502
 
-    unique = {item["id"]: item for item in related if item["url"] not in (canonical, page_url)}
-    tags, creator = _embedded_video_metadata(response.text, site) if site in _PROFILE_PATHS else ([], None)
-    return jsonify({"related": _mark_downloaded(list(unique.values())), "tags": tags, "creator": creator})
+    unique = {item["id"]: item for item in related
+              if item.get("url") and item["url"].rstrip("/") not in (canonical.rstrip("/"), page_url.rstrip("/"))}
+    if site in _PROFILE_PATHS:
+        tags, creator = _embedded_video_metadata(response.text, site)
+        duration = 0
+    else:
+        tags, creator, duration = _public_page_metadata(site, response.text)
+    return jsonify({"related": _mark_downloaded(list(unique.values())), "tags": tags,
+                    "creator": creator, "video": {"duration": duration} if duration else {}})
 
 
 # ── YouPorn / Tube8 / Thumbzilla — same Aylo-network card template
@@ -1841,8 +2035,7 @@ def _scrape_youporn_family(site, query, page=1, category="straight"):
     Shared scraper for the YouPorn/Tube8/Thumbzilla Aylo-network template.
     `site` is a key into _YPF_SITES. Returns (results_list, error_or_None).
     """
-    import re, requests
-    from html import unescape
+    import requests
 
     cfg = _YPF_SITES[site]
     domain = cfg["domain"]
@@ -1890,6 +2083,15 @@ def _scrape_youporn_family(site, query, page=1, category="straight"):
     else:
         return [], f"{site}: serviço temporariamente fora do ar, tente de novo."
 
+    results = _parse_youporn_family_cards(html, site)
+    return results, (None if results else "Nenhum resultado encontrado.")
+
+
+def _parse_youporn_family_cards(html, site):
+    import re
+    from html import unescape
+
+    domain = _YPF_SITES[site]["domain"]
     positions = [m.start() for m in re.finditer(r'<article class="video-box', html)]
     results = []
     for i, start in enumerate(positions):
@@ -1943,7 +2145,7 @@ def _scrape_youporn_family(site, query, page=1, category="straight"):
             "like_count":  0,
         })
 
-    return results, (None if results else "Nenhum resultado encontrado.")
+    return results
 
 
 def _scrape_youporn(query, page=1, category="straight"):
@@ -1965,8 +2167,7 @@ def _scrape_eporner(query, page=1, category="straight"):
     (/cat/gay/, /cat/lesbian/, /cat/trans/), confirmed against the live site.
     Returns (results_list, error_or_None).
     """
-    import re, requests, urllib.parse
-    from html import unescape
+    import requests, urllib.parse
 
     cat_path = {"gay": "/cat/gay", "sapphic": "/cat/lesbian", "trans": "/cat/trans"}.get(category, "")
 
@@ -1983,7 +2184,14 @@ def _scrape_eporner(query, page=1, category="straight"):
     except Exception as ex:
         return [], f"Erro ao acessar Eporner: {ex}"
 
-    html = r.text
+    results = _parse_eporner_cards(r.text)
+    return results, (None if results else "Nenhum resultado encontrado.")
+
+
+def _parse_eporner_cards(html):
+    import re
+    from html import unescape
+
     positions = [m.start() for m in re.finditer(r'<div class="mb[" ]', html)]
     results = []
     for i, start in enumerate(positions):
@@ -2027,7 +2235,7 @@ def _scrape_eporner(query, page=1, category="straight"):
             "like_count":  0,
         })
 
-    return results, (None if results else "Nenhum resultado encontrado.")
+    return results
 
 
 def _scrape_youjizz(query, page=1, category="straight"):
@@ -2041,8 +2249,7 @@ def _scrape_youjizz(query, page=1, category="straight"):
     no-op'd).
     Returns (results_list, error_or_None).
     """
-    import re, requests, urllib.parse
-    from html import unescape
+    import requests, urllib.parse
 
     if query:
         url = f"https://www.youjizz.com/search/{urllib.parse.quote(query)}-{page}.html"
@@ -2055,7 +2262,14 @@ def _scrape_youjizz(query, page=1, category="straight"):
     except Exception as ex:
         return [], f"Erro ao acessar YouJizz: {ex}"
 
-    html = r.text
+    results = _parse_youjizz_cards(r.text)
+    return results, (None if results else "Nenhum resultado encontrado.")
+
+
+def _parse_youjizz_cards(html):
+    import re
+    from html import unescape
+
     positions = [m.start() for m in re.finditer(r'class="video-thumb" data-videoId="(\d+)"', html)]
     results = []
     for i, start in enumerate(positions):
@@ -2099,7 +2313,7 @@ def _scrape_youjizz(query, page=1, category="straight"):
             "like_count":  0,
         })
 
-    return results, (None if results else "Nenhum resultado encontrado.")
+    return results
 
 
 def _scrape_nuvid(query, page=1, category="straight"):
@@ -2120,8 +2334,7 @@ def _scrape_nuvid(query, page=1, category="straight"):
     limitation as XVideos' Home) — only Search pages through.
     Returns (results_list, error_or_None).
     """
-    import re, requests, urllib.parse
-    from html import unescape
+    import requests, urllib.parse
 
     if query:
         url = f"https://www.nuvid.club/search/videos/{urllib.parse.quote(query)}"
@@ -2136,14 +2349,22 @@ def _scrape_nuvid(query, page=1, category="straight"):
     except Exception as ex:
         return [], f"Erro ao acessar Nuvid: {ex}"
 
-    html = r.text
-    positions = [m.start() for m in re.finditer(r'class="box-tumb related_vid', html)]
+    results = _parse_nuvid_cards(r.text)
+    return results, (None if results else "Nenhum resultado encontrado.")
+
+
+def _parse_nuvid_cards(html):
+    import re
+    from html import unescape
+
+    positions = [m.start() for m in re.finditer(
+        r'<div[^>]+class="box-tumb related_vid|<a\b[^>]+class="th vid_link related_vid', html)]
     results = []
     for i, start in enumerate(positions):
         end   = positions[i + 1] if i + 1 < len(positions) else len(html)
         block = html[start:end]
 
-        href_m = re.search(r'<a href="(/video/(\d+)[^"]*)" title="([^"]+)"', block)
+        href_m = re.search(r'<a href="(/video/(\d+)[^"#]*)[^"]*"[^>]*title="([^"]+)"', block)
         if not href_m:
             continue
 
@@ -2173,7 +2394,7 @@ def _scrape_nuvid(query, page=1, category="straight"):
             "like_count":  0,
         })
 
-    return results, (None if results else "Nenhum resultado encontrado.")
+    return results
 
 
 def _scrape_hellporno(query, page=1, category="straight"):
@@ -2295,8 +2516,7 @@ def _scrape_anyporn(query, page=1, category="straight"):
     this got wrong and silently got back page 1 again).
     Returns (results_list, error_or_None).
     """
-    import re, requests, urllib.parse
-    from html import unescape
+    import requests, urllib.parse
 
     cat_slug = _AP_CATEGORY_SLUG.get(category)
     cat_id   = _AP_CATEGORY_ID.get(category, "")
@@ -2323,7 +2543,14 @@ def _scrape_anyporn(query, page=1, category="straight"):
     except Exception as ex:
         return [], f"Erro ao acessar AnyPorn: {ex}"
 
-    html = r.text
+    results = _parse_anyporn_cards(r.text)
+    return results, (None if results else "Nenhum resultado encontrado.")
+
+
+def _parse_anyporn_cards(html):
+    import re
+    from html import unescape
+
     positions = [m.start() for m in re.finditer(r"<div class='item\s*'>", html)]
     results = []
     for i, start in enumerate(positions):
@@ -2355,7 +2582,7 @@ def _scrape_anyporn(query, page=1, category="straight"):
             "like_count":  0,
         })
 
-    return results, (None if results else "Nenhum resultado encontrado.")
+    return results
 
 
 # AnySex category → (Home base URL, combinable-Search base URL or None).
@@ -2390,8 +2617,7 @@ def _scrape_anysex(query, page=1, category="straight"):
     site at all (see `_AS_CATEGORY` above), so it's not offered as an option.
     Returns (results_list, error_or_None).
     """
-    import re, requests, urllib.parse
-    from html import unescape
+    import requests, urllib.parse
 
     home_base, search_base = _AS_CATEGORY.get(category, _AS_CATEGORY["straight"])
 
@@ -2407,7 +2633,14 @@ def _scrape_anysex(query, page=1, category="straight"):
     except Exception as ex:
         return [], f"Erro ao acessar AnySex: {ex}"
 
-    html = r.text
+    results = _parse_anysex_cards(r.text)
+    return results, (None if results else "Nenhum resultado encontrado.")
+
+
+def _parse_anysex_cards(html):
+    import re
+    from html import unescape
+
     positions = [m.start() for m in re.finditer(r'data-video-id="(\d+)"', html)]
     results = []
     for i, start in enumerate(positions):
@@ -2453,7 +2686,7 @@ def _scrape_anysex(query, page=1, category="straight"):
             "like_count":  0,
         })
 
-    return results, (None if results else "Nenhum resultado encontrado.")
+    return results
 
 
 # ── XNXX category → URL segment. Unlike Pornhub (dedicated subdomain/path per
@@ -2632,8 +2865,7 @@ def _scrape_tnaflix(query, page=1, category="straight", sort="featured", duratio
     `has_more` off in that case (mirrors XVideos' category-landing quirk).
     Returns (results_list, error_or_None).
     """
-    import re, requests
-    from html import unescape
+    import requests
 
     tag = _TF_CATEGORY.get(category)
 
@@ -2653,7 +2885,14 @@ def _scrape_tnaflix(query, page=1, category="straight", sort="featured", duratio
     except Exception as ex:
         return [], f"Erro ao acessar TNAFlix: {ex}"
 
-    html = r.text
+    results = _parse_tnaflix_cards(r.text)
+    return results, (None if results else "Nenhum resultado encontrado.")
+
+
+def _parse_tnaflix_cards(html):
+    import re
+    from html import unescape
+
     positions = [m.start() for m in re.finditer(r'<div data-vid="\d+"', html)]
     results = []
     for i, start in enumerate(positions):
@@ -2696,7 +2935,7 @@ def _scrape_tnaflix(query, page=1, category="straight", sort="featured", duratio
             "like_count":  0,
         })
 
-    return results, (None if results else "Nenhum resultado encontrado.")
+    return results
 
 
 # ── RedTube category/sort/duration. Confirmed against the live site: straight
@@ -2813,8 +3052,7 @@ def _scrape_redtube(query, page=1, category="straight", sort="relevance", durati
     ignore `query` entirely and always browse their bare tag page.
     Returns (results_list, error_or_None).
     """
-    import re, requests
-    from html import unescape
+    import requests
 
     cat = _RT_CATEGORY.get(category, _RT_CATEGORY["straight"])
     q = query if cat["combinable"] else ""
@@ -2853,7 +3091,14 @@ def _scrape_redtube(query, page=1, category="straight", sort="relevance", durati
     except Exception as ex:
         return [], f"Erro ao acessar RedTube: {ex}"
 
-    html = r.text
+    results = _parse_redtube_cards(r.text)
+    return results, (None if results else "Nenhum resultado encontrado.")
+
+
+def _parse_redtube_cards(html):
+    import re
+    from html import unescape
+
     # The <li> wrapper's own id prefix differs by page template — "tags_videos_"
     # on search results, "browse_" on category/Home listings (confirmed against
     # both live) — so splitting on that id would miss one or the other. The
@@ -2902,7 +3147,7 @@ def _scrape_redtube(query, page=1, category="straight", sort="relevance", durati
             "like_count":  0,
         })
 
-    return results, (None if results else "Nenhum resultado encontrado.")
+    return results
 
 
 def _parse_xfree_views(s):
@@ -2982,7 +3227,9 @@ def search_site_page(site, query, page, sort="relevance", duration="any", catego
     Returns (results_list, raw_count, error_or_None).
     raw_count = number of items before duration filter (used to detect end-of-results).
     """
-    if site in _PROFILE_PATHS and query.startswith(_XH_CREATOR_PREFIX):
+    if site in _PUBLIC_VIDEO_SITES and query.startswith(_XH_CREATOR_PREFIX):
+        results, err = _scrape_public_creator(site, query[len(_XH_CREATOR_PREFIX):], page)
+    elif site in _PROFILE_PATHS and query.startswith(_XH_CREATOR_PREFIX):
         results, err = _scrape_embedded_creator(site, query[len(_XH_CREATOR_PREFIX):], page)
     elif site == "xhamster":
         results, err = _scrape_xhamster(query, page=page, sort=sort, category=category)
@@ -3455,6 +3702,7 @@ def _extract_video_duration(art, By):
 
 def _ss_parse(driver, seen_ids, results, page_size, need_video_check, duration_filter="any"):
     """Read all currently rendered articles; append new unseen video ones."""
+    import re
     from selenium.webdriver.common.by import By
 
     for art in driver.find_elements(By.CSS_SELECTOR, 'article[data-testid="tweet"]'):
@@ -3480,7 +3728,7 @@ def _ss_parse(driver, seen_ids, results, page_size, need_video_check, duration_f
             try:
                 text = art.find_element(
                     By.CSS_SELECTOR, '[data-testid="tweetText"]'
-                ).text[:120]
+                ).text
             except Exception:
                 pass
 
@@ -3499,7 +3747,8 @@ def _ss_parse(driver, seen_ids, results, page_size, need_video_check, duration_f
 
             results.append({
                 "id": tweet_id, "url": tweet_url,
-                "title": text or f"Vídeo de @{username}",
+                "title": text[:120] or f"Vídeo de @{username}",
+                "hashtags": list(dict.fromkeys(re.findall(r"#(\w+)", text))),
                 "uploader": username, "uploader_id": username,
                 "duration": duration, "thumbnail": thumbnail,
                 "view_count": 0, "like_count": 0,
@@ -4179,7 +4428,7 @@ def search():
         sort     = d.get("sort", "relevance")
         duration = d.get("duration", "any")
         category = d.get("category", "straight")
-        if t == "creator" and (platform == "xhamster" or platform in _PROFILE_PATHS):
+        if t == "creator" and (platform == "xhamster" or platform in _PROFILE_PATHS or platform in _PUBLIC_VIDEO_SITES):
             q = _XH_CREATOR_PREFIX + q
             duration = "any"
         # XHamster/Pornhub start at page 1; XVideos starts at page 0
@@ -4728,6 +4977,9 @@ def preview_video():
                 "width":     pf.get("width"),
                 "height":    pf.get("height"),
                 "thumbnail": info.get("thumbnail", ""),
+                "duration":  info.get("duration"),
+                "tags":      [tag for tag in (info.get("tags") or [])[:40] if isinstance(tag, str)]
+                             if isinstance(info.get("tags"), list) else [],
             })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
