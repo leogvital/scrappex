@@ -265,6 +265,12 @@ Click a result title in Home, Search, or “🌐 Tudo” to open the same video 
 
 XVideos and XNXX embed their recommendations in `video_related`. The Pornhub page embeds them in `relatedVideosListing`. The server reads each list from the public video page, and the browser displays it in batches of 24 as you scroll or use “Carregar mais”. XVideos Home and Search can include extra path segments in their video links. The related-video lookup follows their redirects within the XVideos video pages.
 
+### Tags and creator profiles
+
+On XHamster, XVideos and XNXX, the video page shows available tags and the creator or channel that published the video. A tag runs a normal search on the same platform. Clicking the name opens the profile’s own videos in the results grid, with the usual pagination and download controls.
+
+XHamster reads the tags and uploader from `window.initials` and uses the existing creator and channel lists or the user’s public videos. XVideos and XNXX read the tags and uploader from the video page and fetch the profile grid from the platform’s paginated video list.
+
 ### xFree — Selenium (home and search)
 Scrapes xfree.com (Vue.js/Nuxt SSR) via headless Chrome, for both Home and Search.
 

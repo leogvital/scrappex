@@ -265,6 +265,12 @@ Clique no título de um resultado na Home, na Busca ou no “🌐 Tudo” para a
 
 XVideos e XNXX incluem as recomendações em `video_related`. A do Pornhub inclui a lista em `relatedVideosListing`. O servidor lê a lista da página pública, e o navegador exibe os vídeos em lotes de 24 ao rolar ou usar “Carregar mais”. A Home e a Busca do XVideos podem incluir segmentos extras nos links. A consulta de indicados acompanha os redirecionamentos entre páginas de vídeo do próprio XVideos.
 
+### Tags e perfis de criador
+
+No XHamster, no XVideos e no XNXX, a página do vídeo mostra as tags disponíveis e o criador ou canal que publicou o vídeo. Clicar numa tag inicia uma busca normal na mesma plataforma. Clicar no nome abre os vídeos do próprio perfil na grade de resultados, com a paginação e os controles de download habituais.
+
+O XHamster lê as tags e o autor de `window.initials` e reutiliza as listas de criadores e canais ou os vídeos públicos do usuário. XVideos e XNXX leem as tags e o autor na página do vídeo e carregam a grade do perfil pela lista paginada da plataforma.
+
 ### xFree — Selenium (home e busca)
 Scraping do xfree.com (Vue.js/Nuxt SSR) via Chrome headless, para Home e Busca.
 

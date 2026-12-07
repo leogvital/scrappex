@@ -1050,10 +1050,11 @@ _XH_ENTITY_RE = r"/(creators|channels)/([A-Za-z0-9._~%-]+)"
 
 def _xh_parse_entity(text):
     """'https://br.xhamster.com/creators/alice-lima/newest/2' | 'alice-lima' |
-    'channels/brazzers' → ('creators'|'channels', slug), or (None, None)."""
+    'channels/brazzers' | 'users/name' → (kind, slug), or (None, None)."""
     import re
     text = (text or "").strip()
-    m = re.search(_XH_ENTITY_RE, "/" + text.lstrip("/"))
+    path = "/" + text.lstrip("/")
+    m = re.search(_XH_ENTITY_RE, path) or re.search(r"/(users)/([A-Za-z0-9._~%-]+)", path)
     if m:
         return m.group(1), m.group(2)
     if re.fullmatch(r"[A-Za-z0-9._~%-]+", text):
@@ -1063,7 +1064,8 @@ def _xh_parse_entity(text):
 
 def _scrape_xhamster_creator(entity, page=1, sort="relevance"):
     """One page of a creator's/channel's videos (46-48 per page, 1-based).
-    Same URL scheme for both: /<kind>/<slug>[/newest][/<page>]. "newest" is the
+    Creators and channels use /<kind>/<slug>[/newest][/<page>]. Users use
+    /users/<slug>/videos[/<page>]. "newest" is the
     default because the site's default ('rated') ordering only exposes ~11 of the
     ~19 pages of the same creator (confirmed live). Returns (results, error)."""
     import re, json, requests
@@ -1073,7 +1075,9 @@ def _scrape_xhamster_creator(entity, page=1, sort="relevance"):
     if not slug:
         return [], "Criador inválido — informe a URL do perfil ou o nome (ex: alice-lima)."
     url = f"https://xhamster.com/{kind}/{slug}"
-    if sort in ("relevance", "newest", ""):
+    if kind == "users":
+        url += "/videos"
+    elif sort in ("relevance", "newest", ""):
         url += "/newest"
     if page > 1:
         url += f"/{page}"
@@ -1103,6 +1107,8 @@ def _scrape_xhamster_creator(entity, page=1, sort="relevance"):
     # under layoutPage.videoListProps (like the home feed) — the other lists on
     # the page (moments, "newest" teaser, popular...) are extras, not the page.
     items = (
+        data.get("videoListComponent", {}).get("videoThumbProps") if kind == "users" else None
+    ) or (
         data.get("trendingVideoSectionComponent", {}).get("videoListProps", {}).get("videoThumbProps")
         or data.get("layoutPage", {}).get("videoListProps", {}).get("videoThumbProps")
         or []
@@ -1337,7 +1343,38 @@ def xhamster_video_page():
         "max_pages": int(vt.get("maxPages") or 1),
         "next_page": 2,
     }
-    return jsonify({"video": video, "related": _mark_downloaded(related), "related_paging": paging})
+    tags, creator = _xh_video_metadata(data, vm)
+    return jsonify({"video": video, "related": _mark_downloaded(related), "related_paging": paging,
+                    "tags": tags, "creator": creator})
+
+
+def _xh_video_metadata(data, video):
+    from html import unescape
+    from urllib.parse import urlsplit
+
+    entries = (data.get("videoTagsComponent") or {}).get("tags") or []
+    tags = []
+    creator = None
+    for item in entries:
+        name = unescape(item.get("name") or "").strip()
+        if not name:
+            continue
+        if item.get("isTag") or item.get("isCategory"):
+            tags.append(name)
+        if item.get("isUploader") and not creator:
+            path = urlsplit(item.get("url") or "").path
+            kind, slug = _xh_parse_entity(path)
+            if slug:
+                creator = {"name": name, "query": f"{kind}/{slug}"}
+    if not creator:
+        channel = video.get("channelModel") or {}
+        author = video.get("author") or {}
+        path = urlsplit(channel.get("channelURL") or author.get("pageURL") or "").path
+        kind, slug = _xh_parse_entity(path)
+        name = unescape(channel.get("channelName") or author.get("name") or "").strip()
+        if slug and name:
+            creator = {"name": name, "query": f"{kind}/{slug}"}
+    return list(dict.fromkeys(tags)), creator
 
 
 @app.route("/api/xhamster/related", methods=["POST"])
@@ -1628,17 +1665,31 @@ _EMBEDDED_RELATED_PATHS = {
 
 def _parse_embedded_related(html, site):
     import re
-    from html import unescape
 
     marker = re.search(r"\bvar\s+video_related\s*=\s*(?=\[)", html)
     if not marker:
         return []
     items, _ = json.JSONDecoder().raw_decode(html, marker.end())
+    return _embedded_video_cards(items, site)
+
+
+def _embedded_video_cards(items, site):
+    import re
+    from html import unescape
+
     related = []
     for item in items:
         if not isinstance(item, dict) or not isinstance(item.get("u"), str):
             continue
         path = item["u"]
+        if path.startswith("/prof-video-click/"):
+            # Creator feeds use tracking links. Use the same video ID and slug
+            # they redirect to so previews and nested pages can reuse their routes.
+            eid = item.get("eid")
+            if not isinstance(eid, str) or not re.fullmatch(r"[a-z0-9]+", eid):
+                continue
+            prefix = "/video." if site == "xvideos" else "/video-"
+            path = f"{prefix}{eid}/{path.rsplit('/', 1)[-1]}"
         match = re.fullmatch(_EMBEDDED_RELATED_PATHS[site], path)
         if not match:
             continue
@@ -1658,6 +1709,64 @@ def _parse_embedded_related(html, site):
             "view_count": 0,
         })
     return related
+
+
+_PROFILE_PATHS = {
+    "xvideos": r"/([A-Za-z0-9_-]+)",
+    "xnxx": r"/porn-maker/([A-Za-z0-9_-]+)",
+}
+
+
+def _scrape_embedded_creator(site, profile, page):
+    import re
+    import requests
+
+    match = re.fullmatch(_PROFILE_PATHS[site], profile)
+    if not match:
+        return [], "Perfil inválido para esta plataforma."
+    kind = "profiles" if site == "xvideos" else "porn-maker"
+    index = page if site == "xvideos" else page - 1
+    url = f"https://www.{site}.com/{kind}/{match[1]}/videos/best/{index}"
+    try:
+        response = requests.post(url, headers={**_SITE_HEADERS, "X-Requested-With": "XMLHttpRequest"},
+                                 timeout=20, allow_redirects=False)
+        if index > 0 and response.status_code == 404:
+            return [], None
+        if response.status_code == 200:
+            data = response.json()
+            if data.get("result") is True and isinstance(data.get("videos"), list):
+                return _embedded_video_cards(data["videos"], site), None
+    except (requests.RequestException, ValueError):
+        pass
+    return [], "Não foi possível carregar os vídeos deste perfil."
+
+
+def _embedded_video_metadata(html, site):
+    import re
+    from html import unescape
+    from urllib.parse import urlsplit
+
+    tags = []
+    creator = None
+    for attrs, body in re.findall(r"<a\b([^>]+)>(.*?)</a>", html, re.DOTALL | re.IGNORECASE):
+        classes = re.search(r'\bclass=["\']([^"\']*)', attrs)
+        if not classes:
+            continue
+        tokens = classes[1].split()
+        if "is-keyword" in tokens:
+            name = unescape(re.sub(r"<[^>]+>", "", body)).strip()
+            if name:
+                tags.append(name)
+        if creator or ("uploader-tag" if site == "xvideos" else "free-plate") not in tokens:
+            continue
+        link = re.search(r'\bhref=["\']([^"\']+)', attrs)
+        match = re.fullmatch(_PROFILE_PATHS[site], urlsplit(unescape(link[1])).path) if link else None
+        if match:
+            if site == "xvideos":
+                body = body.split('<span class="user-subscribe"', 1)[0]
+            name = unescape(re.sub(r"<[^>]+>", "", body)).strip()
+            creator = {"name": name or match[1], "query": match[0]}
+    return list(dict.fromkeys(tags)), creator
 
 
 @app.route("/api/video-page/<site>", methods=["POST"])
@@ -1710,7 +1819,8 @@ def video_page(site):
         return jsonify({"error": "Não foi possível carregar os vídeos indicados."}), 502
 
     unique = {item["id"]: item for item in related if item["url"] not in (canonical, page_url)}
-    return jsonify({"related": _mark_downloaded(list(unique.values()))})
+    tags, creator = _embedded_video_metadata(response.text, site) if site in _PROFILE_PATHS else ([], None)
+    return jsonify({"related": _mark_downloaded(list(unique.values())), "tags": tags, "creator": creator})
 
 
 # ── YouPorn / Tube8 / Thumbzilla — same Aylo-network card template
@@ -2872,7 +2982,9 @@ def search_site_page(site, query, page, sort="relevance", duration="any", catego
     Returns (results_list, raw_count, error_or_None).
     raw_count = number of items before duration filter (used to detect end-of-results).
     """
-    if site == "xhamster":
+    if site in _PROFILE_PATHS and query.startswith(_XH_CREATOR_PREFIX):
+        results, err = _scrape_embedded_creator(site, query[len(_XH_CREATOR_PREFIX):], page)
+    elif site == "xhamster":
         results, err = _scrape_xhamster(query, page=page, sort=sort, category=category)
     elif site == "xvideos":
         results, err = _scrape_xvideos(query, page=page, sort=sort, category=category)
@@ -4067,8 +4179,9 @@ def search():
         sort     = d.get("sort", "relevance")
         duration = d.get("duration", "any")
         category = d.get("category", "straight")
-        if platform == "xhamster" and t == "creator":
-            q = _XH_CREATOR_PREFIX + q   # → _scrape_xhamster_creator (see there)
+        if t == "creator" and (platform == "xhamster" or platform in _PROFILE_PATHS):
+            q = _XH_CREATOR_PREFIX + q
+            duration = "any"
         # XHamster/Pornhub start at page 1; XVideos starts at page 0
         first_page = 0 if platform == "xvideos" else 1
         sid = str(uuid.uuid4())[:12]

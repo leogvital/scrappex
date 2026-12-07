@@ -1507,7 +1507,7 @@
     // click the title to go one page deeper — no in-card player). `stack` is the
     // navigation trail; "← Voltar" (and the browser/Android back gesture, see
     // openVideoPage in App) pops one level.
-    function VideoPage({ stack, onBack, onOpen, onDownload, bulkFmt, onBulkFmt, onBulk }) {
+    function VideoPage({ stack, onBack, onOpen, onBrowse, onDownload, bulkFmt, onBulkFmt, onBulk }) {
       const cur = stack[stack.length-1];
       const pagePlatform = cur.platform || "xhamster";
       const pageKey = pagePlatform + ":" + cur.url;
@@ -1660,6 +1660,26 @@
                 <DlI/>Baixar
               </button>
             </div>
+
+            {info?.creator&&(
+              <div style={{marginTop:8,fontSize:13,color:"var(--text-2)"}}>
+                Enviado por{" "}
+                <button type="button" onClick={()=>onBrowse(pagePlatform,"creator",info.creator.query,info.creator.name)}
+                  style={{border:0,background:"transparent",padding:0,color:"#1d9bf0",font:"inherit",fontWeight:700,cursor:"pointer"}}>
+                  {info.creator.name}
+                </button>
+              </div>
+            )}
+            {info?.tags?.length>0&&(
+              <div aria-label="Tags do vídeo" style={{display:"flex",flexWrap:"wrap",gap:6,marginTop:12}}>
+                {info.tags.map(tag=>(
+                  <button key={tag} type="button" onClick={()=>onBrowse(pagePlatform,"search",tag)}
+                    style={{border:"1px solid var(--border-2)",borderRadius:9999,padding:"4px 10px",background:"var(--bg-card)",color:"var(--text)",fontSize:12,cursor:"pointer"}}>
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {err&&<div style={{background:"rgba(244,33,46,.08)",border:"1px solid rgba(244,33,46,.3)",borderRadius:8,padding:"10px 14px",color:"#f4212e",fontSize:13,margin:"12px 0"}}>{err}</div>}
 
@@ -2278,7 +2298,8 @@
       const [xhSubs,      setXhSubs]      = useState(null);   // null = not loaded | {has_cookies, creators, error?, diag?}
       const [xhOpenText,  setXhOpenText]  = useState("");
       const [videoStack, setVideoStack] = useState(()=>window.history.state?.videoStack||window.history.state?.xhVideoStack||[]);
-      const [xhCreatorName,setXhCreatorName]=useState("");
+      const videoBrowseRef = useRef(null);
+      const [creatorName,setCreatorName]=useState("");
 
       // Easter egg: click the header logo 7× within 2s of the last click.
       const [showEgg, setShowEgg] = useState(false);
@@ -2366,7 +2387,7 @@
       }
       function openXhCreator(entity, name){
         const e=(entity||"").trim(); if(!e||searching) return;
-        setXhCreatorName(name||""); setType("creator"); setQuery(e);
+        setCreatorName(name||""); setType("creator"); setQuery(e);
         search({platform:"xhamster", type:"creator", query:e});
       }
 
@@ -2383,8 +2404,34 @@
         if(!videoStack.length) return;
         try{ window.history.back(); }catch{ setVideoStack(st=>st.slice(0,-1)); }
       }
+      function browseFromVideo(site, mode, term, name){
+        if(videoBrowseRef.current) return;
+        videoBrowseRef.current = ()=>{
+          setSearchAllMode(false);
+          setPlatform(site);
+          setType(mode);
+          setQuery(term);
+          setCreatorName(name||"");
+          const category = site==="xnxx"
+            ? (xnCategory==="sapphic" ? "straight" : xnCategory)
+            : siteCategory;
+          if(site==="xnxx") setXnCategory(category);
+          search({platform:site,type:mode,query:term,category});
+          window.scrollTo(0,0);
+        };
+        window.history.go(-videoStack.length);
+      }
+
       useEffect(()=>{
-        const onPop = event=>setVideoStack(event.state?.videoStack||event.state?.xhVideoStack||[]);
+        const onPop = event=>{
+          const stack = event.state?.videoStack||event.state?.xhVideoStack||[];
+          setVideoStack(stack);
+          if(!stack.length && videoBrowseRef.current){
+            const browse = videoBrowseRef.current;
+            videoBrowseRef.current = null;
+            browse();
+          }
+        };
         window.addEventListener("popstate", onPop);
         return ()=>window.removeEventListener("popstate", onPop);
       },[]);
@@ -2419,7 +2466,7 @@
         setPlatform(h.platform);
         setType(h.type);
         setQuery(h.query||"");
-        if (h.type==="creator") setXhCreatorName("");
+        if (h.type==="creator") setCreatorName("");
         if (h.platform==="xfree")   setXfCategory(h.category||"straight");
         if (h.platform==="pornhub") setPhCategory(h.category||"straight");
         if (h.platform==="xnxx")    setXnCategory(h.category||"straight");
@@ -3111,7 +3158,7 @@
               {platform==="xnxx"&&(
                 <div className="tabsbar" style={{display:"flex",gap:5,marginBottom:16,background:"var(--bg-input)",padding:4,borderRadius:10,border:"1px solid var(--border)"}}>
                   {[{id:"home",label:"🏠 Home"},{id:"search",label:"🔍 Busca"}].map(t=>(
-                    <button key={t.id} onClick={()=>{ if(type!==t.id) clearSearchView(); setType(t.id); }}
+                    <button key={t.id} onClick={()=>{ if(type!==t.id) clearSearchView(); if(type==="creator") setQuery(""); setType(t.id); }}
                       style={{flex:1,padding:"8px 4px",borderRadius:8,border:"none",
                         background:type===t.id?"rgba(29,155,240,.15)":"transparent",
                         color:type===t.id?"#1d9bf0":"var(--text-2)",fontSize:12,fontWeight:type===t.id?700:400,
@@ -3123,7 +3170,7 @@
               )}
 
               {/* XNXX: category filter (Heterossexual / Gay / Sáfica / Trans) — aplica-se a Home e Busca */}
-              {platform==="xnxx"&&(
+              {platform==="xnxx"&&type!=="creator"&&(
                 <div style={{marginBottom:14}}>
                   <label style={{fontSize:11,color:"var(--text-2)",display:"block",marginBottom:5}}>Categoria</label>
                   <select value={xnCategory} onChange={e=>setXnCategory(e.target.value)}
@@ -3146,7 +3193,7 @@
                   busca no próprio site (confirmado testando direto: /search/gay/hits/10min+/<query>
                   encadeia tudo junto); desativados pra Sáfica, que não combina com nada além
                   da própria tag. */}
-              {platform==="xnxx"&&(
+              {platform==="xnxx"&&type!=="creator"&&(
                 <div style={{display:"flex",gap:10,marginBottom:14}}>
                   <div style={{flex:1}}>
                     <label style={{fontSize:11,color:"var(--text-2)",display:"block",marginBottom:5}}>Ordenar por</label>
@@ -3560,7 +3607,7 @@
                   </div>
                   {type==="creator"&&(
                     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"10px 14px",background:"rgba(29,155,240,.06)",border:"1px solid rgba(29,155,240,.2)",borderRadius:10,fontSize:13,color:"var(--text-2)"}}>
-                      <span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>👤 Vídeos de <strong style={{color:"var(--text-3)"}}>{xhCreatorName||query}</strong></span>
+                      <span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>👤 Vídeos de <strong style={{color:"var(--text-3)"}}>{creatorName||query}</strong></span>
                       <button onClick={showXhSubs} style={{background:"none",border:"none",color:"#1d9bf0",cursor:"pointer",fontSize:12,flexShrink:0,padding:0}}>← Inscrições</button>
                     </div>
                   )}
@@ -3570,8 +3617,15 @@
                 </div>
               )}
 
+              {(platform==="xvideos"||platform==="xnxx")&&type==="creator"&&(
+                <div style={{display:"flex",alignItems:"center",gap:8,padding:"10px 14px",background:"rgba(29,155,240,.06)",border:"1px solid rgba(29,155,240,.2)",borderRadius:10,fontSize:13,color:"var(--text-2)"}}>
+                  {searching&&<Spin size={14}/>}
+                  <span>Vídeos de <strong style={{color:"var(--text-3)"}}>{creatorName||query}</strong></span>
+                </div>
+              )}
+
               {/* xHamster/XVideos: category filter (Heterossexual / Gay / Trans) — aplica-se a Home e Busca */}
-              {(platform==="xvideos"||(platform==="xhamster"&&type!=="subs"&&type!=="creator"))&&(
+              {((platform==="xvideos"||platform==="xhamster")&&type!=="subs"&&type!=="creator")&&(
                 <div style={{marginBottom:14}}>
                   <label style={{fontSize:11,color:"var(--text-2)",display:"block",marginBottom:5}}>Categoria</label>
                   <select value={siteCategory} onChange={e=>setSiteCategory(e.target.value)}
@@ -3590,7 +3644,7 @@
               )}
 
               {/* Query input — hidden while any platform's Home tab is active */}
-              {!(platform==="x"&&isHomeFeed)&&!(platform!=="x"&&type==="home")&&!(platform==="xhamster"&&(type==="subs"||type==="creator"))&&(
+              {!(platform==="x"&&isHomeFeed)&&!(platform!=="x"&&type==="home")&&type!=="creator"&&!(platform==="xhamster"&&type==="subs")&&(
                 <div style={{position:"relative",marginBottom:14}}>
                   <div style={{position:"absolute",left:13,top:"50%",transform:"translateY(-50%)",color:"var(--text-2)"}}><SrchI/></div>
                   <input value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.key==="Enter"&&search()}
@@ -3688,7 +3742,7 @@
                   `platform!=="x"&&platform!=="xfree"`, which let it through for those
                   three too and duplicated "Ordenar por"/"Duração" on screen for XNXX and
                   TNAFlix specifically) */}
-              {(platform==="xvideos"||(platform==="xhamster"&&type!=="subs"&&type!=="creator"))&&(
+              {((platform==="xvideos"||platform==="xhamster")&&type!=="subs"&&type!=="creator")&&(
                 <div style={{display:"flex",gap:10,marginBottom:14}}>
                   <div style={{flex:1}}>
                     <label style={{fontSize:11,color:"var(--text-2)",display:"block",marginBottom:5}}>Ordenar por</label>
@@ -3718,7 +3772,7 @@
 
               {/* Search button */}
               {(()=>{
-                if(platform==="xhamster"&&(type==="subs"||type==="creator")) return null;
+                if(type==="creator"||(platform==="xhamster"&&type==="subs")) return null;
                 const needQuery = platform==="x" ? (type!=="home" && type!=="following") : type!=="home";
                 const disabled  = searching||(needQuery&&!query.trim());
                 const btnLabel  = platform==="x"&&type==="home"        ? "Carregar Para Você"
@@ -3860,7 +3914,7 @@
           )}
 
           {videoStack.length>0&&(
-            <VideoPage stack={videoStack} onBack={videoBack} onOpen={openVideoPage}
+            <VideoPage stack={videoStack} onBack={videoBack} onOpen={openVideoPage} onBrowse={browseFromVideo}
               onDownload={vid=>{setSelVideo(vid);setShowModal(true);}}
               bulkFmt={bulkFmt} onBulkFmt={setBulkFmt}
               onBulk={vids=>setBulkTasks(vids.map(v=>({url:v.url,title:v.title,uploader:v.uploader,fmt:bulkFmt})))}/>
