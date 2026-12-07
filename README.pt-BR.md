@@ -277,6 +277,8 @@ Clique no título em qualquer aba para abrir a página do vídeo. Quando o site 
 
 O X usa as hashtags e a conta da publicação. Os vídeos semelhantes vêm dos resultados atuais, agrupados pelo autor ou por palavras em comum no título. As outras abas priorizam a lista de indicados do site e podem recorrer aos resultados atuais quando essa lista está indisponível. Cada site pode restringir o acesso a perfis ou metadados públicos.
 
+O XHamster também converte links de autor no formato `/users/profiles/<nome>` para a lista pública em `/users/<nome>/videos`.
+
 ### xFree — Selenium (home e busca)
 Scraping do xfree.com (Vue.js/Nuxt SSR) via Chrome headless, para Home e Busca.
 

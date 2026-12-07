@@ -1050,11 +1050,11 @@ _XH_ENTITY_RE = r"/(creators|channels)/([A-Za-z0-9._~%-]+)"
 
 def _xh_parse_entity(text):
     """'https://br.xhamster.com/creators/alice-lima/newest/2' | 'alice-lima' |
-    'channels/brazzers' | 'users/name' → (kind, slug), or (None, None)."""
+    'channels/brazzers' | 'users/profiles/name' → (kind, slug), or (None, None)."""
     import re
     text = (text or "").strip()
     path = "/" + text.lstrip("/")
-    m = re.search(_XH_ENTITY_RE, path) or re.search(r"/(users)/([A-Za-z0-9._~%-]+)", path)
+    m = re.search(_XH_ENTITY_RE, path) or re.search(r"/(users)/(?:profiles/)?([A-Za-z0-9._~%-]+)", path)
     if m:
         return m.group(1), m.group(2)
     if re.fullmatch(r"[A-Za-z0-9._~%-]+", text):

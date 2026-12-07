@@ -49,6 +49,7 @@ Status do projeto e próximos passos. Mantido junto com o [README.pt-BR.md](READ
 - **Página do vídeo do XHamster** — clicar no título de um resultado abre aquele vídeo centralizado e pausado com um botão de download manual, e os vídeos indicados do site embaixo em duas colunas (selecionar / baixar / título → um nível mais fundo, sem player no card). "← Voltar", o botão voltar do navegador e o gesto de voltar do Android desempilham um nível (uma entrada de histórico por página). A lista de indicados pagina pela API de paginação do próprio site (reproduzida, sem precisar de cookies): rolagem infinita + "Carregar mais", ~190–200 vídeos por página, intervalo mínimo de 1,2s entre cargas
 
 ### UI/UX
+- **Links de autor do XHamster** — converte `/users/profiles/<nome>` para a lista de vídeos do usuário.
 - **Página individual em todas as abas** — o título abre o player, as tags e o link do criador quando disponíveis, além de cards semelhantes com a duração fornecida pelo site.
 - **Tags e perfis de criador no XHamster, XVideos e XNXX** — as tags iniciam uma busca na mesma plataforma, e o nome de quem publicou abre a lista paginada de vídeos do perfil.
 - **Páginas de vídeo do XVideos, Pornhub e XNXX** — os títulos na Home, na Busca e no “🌐 Tudo” abrem a página compartilhada com player pausado, indicados em lotes de 24, downloads individuais e em lote e navegação por Voltar e Avançar do navegador. Links do XVideos com segmentos extras agora carregam os indicados.

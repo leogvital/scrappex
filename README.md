@@ -277,6 +277,8 @@ Click a title in any platform tab to open the individual video page. When the so
 
 X uses the hashtags and account from the post. Its similar videos come from the current results, matched by uploader or shared title words. Other tabs prefer the source’s related list and can use matches from the current results when the list is unavailable. A source may restrict access to its public profiles or video metadata.
 
+XHamster also resolves uploader links in the form `/users/profiles/<name>` to the public video list at `/users/<name>/videos`.
+
 ### xFree — Selenium (home and search)
 Scrapes xfree.com (Vue.js/Nuxt SSR) via headless Chrome, for both Home and Search.
 

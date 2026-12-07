@@ -49,6 +49,7 @@ Project status and next steps. Kept alongside [README.md](README.md) (which docu
 - **XHamster video page** — clicking a result's title opens that video centered and paused with a manual download button, and the site's related videos below in two columns (select / download / title → one level deeper, no in-card player). "← Voltar", the browser back button and the Android back gesture all pop one level (history entry per page). The related list pages through the site's own paging API (reproduced, no cookies needed): infinite scroll + "Carregar mais", ~190–200 videos per page, 1.2s minimum gap between loads
 
 ### UI/UX
+- **XHamster uploader links** — normalize `/users/profiles/<name>` to the correct user video list.
 - **Individual video pages across all tabs** — open a result title to see the player, available tags and creator link, and similar cards with duration when supplied.
 - **Video tags and creator profiles on XHamster, XVideos and XNXX** — tags run a search on the same platform, and the uploader name opens the profile’s paginated videos.
 - **XVideos, Pornhub and XNXX video pages** — open titles from Home, Search and “🌐 Tudo” in the shared video page with a paused player, related videos in batches of 24, individual and bulk downloads, and browser Back/Forward navigation. XVideos links with extra path segments now resolve to their related lists.
