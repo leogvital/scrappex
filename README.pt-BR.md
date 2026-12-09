@@ -625,7 +625,10 @@ Em vez de fazer engenharia reversa do JS ofuscado do player (que muda), o `_xh_p
 3. A página carrega as versões AV1; o `.av1.mp4.m3u8` da URL é trocado por `.h264.mp4.m3u8` (checado com um GET → 200) para manter o padrão H.264 descrito acima.
 4. `get_video_formats`, `download_task` e `/api/preview` passam esse m3u8 simples (com `Referer: https://xhamster.com/`) ao yt-dlp. Como o yt-dlp não vê mais a página, título/id são embutidos no template literal do nome do arquivo: `<título>_<id>.mp4`, mesmo formato de antes.
 
-As URLs resolvidas ficam em cache por 10 minutos (o seletor de formato e o download seguinte compartilham uma só execução do navegador), no máximo 2 sessões de Chrome rodam ao mesmo tempo, e qualquer falha devolve `None` para que o caminho antigo de URL direta ainda seja tentado. Verificado ao vivo: lista de formatos (1080/480/240/144p), um download real (mp4 H.264) e o preview.
+As URLs resolvidas ficam em cache por 10 minutos (o seletor de formato e o download seguinte compartilham uma só execução do navegador), no máximo 2 sessões de Chrome rodam ao mesmo tempo, e qualquer falha devolve `None` para que o caminho antigo de URL direta ainda seja tentado. Verificado ao vivo: lista de formatos (1080/480/240/144p), um download real (H.264 High + AAC, conferido com ffprobe) e o preview.
+
+- **O H.264 se mantém nesse caminho**: toda qualidade oferecida vem da playlist `.h264`, então nenhum AV1 aparece. O yt-dlp enxerga uma playlist HLS simples e não informa `vcodec`, ou seja, o `_is_av1` não tem o que filtrar (e `format_sort: vcodec:h264` não faz nada) — a garantia vem da própria troca de URL. Se a checagem da troca não retornar 200, a URL AV1 é mantida e o download sai, silenciosamente, em AV1.
+- **Status no upstream (verificado em 2026-12-09)**: a causa está na issue #18209 do yt-dlp (hex → base64 com tabela própria); a correção é o PR #18213, ainda aberto/sem merge, e não há release mais nova que a 2026.12.06. Testei o branch dele num venv isolado: a extração funciona e um download real saiu H.264 + AAC, mas a lista de formatos incha para ~36 entradas (duplicados `hls-X-0/1`, alguns sem altura, alguns AV1 — o filtro de AV1 já existente cobre estes). Não foi instalado no venv do serviço; quando um release oficial trouxer a correção, chamar o yt-dlp direto e deixar o navegador só como fallback.
 
 ### Pasta de Downloads
 

@@ -131,6 +131,10 @@ Status do projeto e próximos passos. Mantido junto com o [README.pt-BR.md](READ
 
 ## 🔧 Próximos passos propostos
 
+### XHamster
+- [ ] Quando um release do yt-dlp incluir a correção do XHamster (PR #18213, aberto em 2026-12-09; issue #18209), voltar a chamar o yt-dlp direto e manter o `_xh_prepare` (Chrome headless) só como fallback — mais rápido e sem Chrome por vídeo. Precisa limpar a lista de formatos (~36 entradas com duplicados/sem altura) antes de o seletor ficar utilizável.
+- [ ] Registrar um aviso quando a troca da playlist `.av1` → `.h264` falhar no `_xh_prepare` (hoje cai em AV1 silenciosamente).
+
 ### Novas plataformas
 - [x] YouPorn, Tube8, Thumbzilla, Eporner, YouJizz adicionados (ver tabela acima)
 - [x] Nuvid, HellPorno adicionados (ver tabela acima)

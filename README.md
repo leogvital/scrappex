@@ -625,7 +625,10 @@ Instead of reverse-engineering the obfuscated player JS (which changes), `_xh_pr
 3. The page loads the AV1 renditions; the URL's `.av1.mp4.m3u8` is swapped for `.h264.mp4.m3u8` (checked with a GET → 200) so the H.264 default above still holds.
 4. `get_video_formats`, `download_task` and `/api/preview` pass that plain m3u8 (with `Referer: https://xhamster.com/`) to yt-dlp. Since yt-dlp no longer sees the page, the title/id are baked into the literal filename template: `<title>_<id>.mp4`, same shape as before.
 
-Resolved URLs are cached for 10 minutes (the format picker and the download that follows share one browser run), at most 2 Chrome sessions run at once, and any failure returns `None` so the old direct-URL path is still tried. Verified live: format list (1080/480/240/144p), a real download (H.264 mp4) and the preview.
+Resolved URLs are cached for 10 minutes (the format picker and the download that follows share one browser run), at most 2 Chrome sessions run at once, and any failure returns `None` so the old direct-URL path is still tried. Verified live: format list (1080/480/240/144p), a real download (H.264 High + AAC, checked with ffprobe) and the preview.
+
+- **H.264 holds on this path**: every quality offered comes from the `.h264` playlist, so no AV1 is listed. yt-dlp sees a bare HLS playlist and reports no `vcodec`, which means `_is_av1` has nothing to filter (and `format_sort: vcodec:h264` is a no-op) — the guarantee comes from the URL swap itself. If the swap check doesn't return 200, the AV1 URL is kept and the download silently comes out as AV1.
+- **Upstream status (checked 2026-12-09)**: the cause is tracked in yt-dlp issue #18209 (hex → base64 with a custom table); the fix is PR #18213, still open/unmerged, with no release newer than 2026.12.06. Tested its branch in an isolated venv: extraction works and a real download came out H.264 + AAC, but the format list balloons to ~36 entries (duplicate `hls-X-0/1`, some without height, some AV1 — the existing AV1 filter covers the latter). Not installed in the service venv; once an official release has it, call yt-dlp directly and keep the browser only as fallback.
 
 ### Download Folder
 
