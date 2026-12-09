@@ -614,6 +614,19 @@ Downloads are steered to **H.264 (AVC1)**, because AV1 files don't play properly
 
 Validated against the live site: on the XHamster test video the picker went from 30 entries with AV1 mixed in to 20 with none, the pre-selected entry is `avc1` 1080p, and a real download through `download_task` (`best[height<=240]/best`) was probed with `ffprobe` as `h264, High profile` in an MP4. **Limits**: videos already in the library keep whatever codec they were saved with (nothing is converted retroactively), and if a site ever offers *only* AV1 for a video it is still downloaded as AV1 — a post-download `ffmpeg` transcode to H.264 would cover that but costs real CPU on this desktop, so it was left out unless such a case shows up.
 
+### XHamster: stream URLs are encrypted, so the browser resolves them
+
+XHamster stopped exposing playable URLs to yt-dlp. In `window.initials.xplayerSettings.sources` every URL (HLS and standard) is now an opaque ciphertext — not the hex + xorshift scheme yt-dlp's extractor knows — so yt-dlp fails with `No video formats found!` on **every** XHamster video, including on the newest release (2026.12.6; upgrading yt-dlp does not fix it). The UI made it look like a different problem: the generic `extract_info() -> None` branch in `download_task` says "Nenhum vídeo encontrado neste tweet", regardless of the site.
+
+Instead of reverse-engineering the obfuscated player JS (which changes), `_xh_prepare(url)` lets the site's own player do the decryption:
+
+1. Headless Chrome (`_ss_driver`, the same helper X/xFree use) opens the video page.
+2. It polls `performance.getEntriesByType('resource')` for the `.m3u8` request the player makes to `xhcdn.com` (HLS master playlist, normally within ~2 s) and reads title / id / duration / thumbnail from `window.initials`.
+3. The page loads the AV1 renditions; the URL's `.av1.mp4.m3u8` is swapped for `.h264.mp4.m3u8` (checked with a GET → 200) so the H.264 default above still holds.
+4. `get_video_formats`, `download_task` and `/api/preview` pass that plain m3u8 (with `Referer: https://xhamster.com/`) to yt-dlp. Since yt-dlp no longer sees the page, the title/id are baked into the literal filename template: `<title>_<id>.mp4`, same shape as before.
+
+Resolved URLs are cached for 10 minutes (the format picker and the download that follows share one browser run), at most 2 Chrome sessions run at once, and any failure returns `None` so the old direct-URL path is still tried. Verified live: format list (1080/480/240/144p), a real download (H.264 mp4) and the preview.
+
 ### Download Folder
 
 `DOWNLOAD_DIR` used to be a constant computed once at import time; it's now a module-level global that can be changed at runtime and persists across restarts — via `.download_dir`, a plain text file next to `app.py`, read on boot the same way `.flask_secret_key` is (falling back to the default `~/Downloads/X-Videos` — and creating it — if nothing was ever saved, or if the saved path isn't usable right now, e.g. a USB drive that's unplugged at boot).

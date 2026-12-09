@@ -1,5 +1,5 @@
 from flask import Flask, jsonify, request, send_file, session
-import yt_dlp, os, json, threading, uuid, tempfile, sqlite3, shutil, glob, time, secrets, psutil, signal
+import yt_dlp, os, json, threading, uuid, tempfile, sqlite3, shutil, glob, time, secrets, psutil, signal, re
 from pathlib import Path
 from datetime import timedelta
 from http.cookiejar import MozillaCookieJar
@@ -3992,11 +3992,104 @@ def _is_av1(f):
     return (f.get("vcodec") or "").lower().startswith(("av01", "av1"))
 
 
+# ── XHamster stream resolution ───────────────────────────────────────────────
+# XHamster now ships every stream URL in window.initials as an opaque ciphertext
+# (not the old hex+xorshift scheme yt-dlp knows), so yt-dlp's own extractor dies
+# with "No video formats found!" on *every* video — even on the newest yt-dlp
+# release. Rather than reverse-engineer the obfuscated player JS (it will change
+# again), let the site's own player decrypt it: load the page in headless Chrome
+# and read the HLS master-playlist URL the player requests. That URL is then
+# handed to yt-dlp as a plain m3u8, which it handles fine. Falls back to the old
+# direct-URL path (returns None) if anything goes wrong.
+_XH_VIDEO_RE = re.compile(
+    r"^https?://(?:[\w-]+\.)?(?:xhamster\d*\.(?:com|desi|one)|xhms\.pro|xhday\.com|xhvid\.com)/videos/",
+    re.I)
+_XH_STREAM_TTL = 600          # signed URLs are valid for hours; 10 min is plenty for pick-then-download
+_xh_stream_cache = {}         # page url -> (timestamp, meta)
+_xh_stream_cache_lock = threading.Lock()
+_xh_browser_slots = threading.Semaphore(2)   # each Chrome session costs ~1 GB; cap concurrency
+
+
+def _is_xhamster_video_url(url):
+    return bool(url and _XH_VIDEO_RE.match(url))
+
+
+def _xh_prepare(url):
+    """For an XHamster video page URL, return {"url": <h264 HLS master m3u8>,
+    "title", "id", "uploader", "duration", "thumbnail", "http_headers"} or None
+    (not an XHamster URL, or the browser couldn't resolve it)."""
+    if not _is_xhamster_video_url(url):
+        return None
+    now = time.time()
+    with _xh_stream_cache_lock:
+        hit = _xh_stream_cache.get(url)
+        if hit and now - hit[0] < _XH_STREAM_TTL:
+            return hit[1]
+    drv = None
+    try:
+        with _xh_browser_slots:
+            drv = _ss_driver()
+            drv.set_page_load_timeout(25)
+            try:
+                drv.get(url)
+            except Exception:
+                pass   # slow ads/trackers can time the load out; the player may still have requested the stream
+            m3u8 = None
+            for _ in range(40):
+                names = drv.execute_script(
+                    "return performance.getEntriesByType('resource').map(e => e.name)"
+                    ".filter(n => n.indexOf('.m3u8') > -1)") or []
+                m3u8 = next((n for n in names if "xhcdn.com" in n), None)
+                if m3u8:
+                    break
+                time.sleep(0.5)
+            if not m3u8:
+                print(f"  XHamster: nenhum m3u8 capturado em {url}")
+                return None
+            page = drv.execute_script(
+                "var i = window.initials || {}, vm = i.videoModel || {}, xp = i.xplayerSettings || {}, "
+                "vi = xp.videoInfo || {}; return {title: vm.title || vi.title || '', "
+                "id: vi.idHash || vm.idHash || '', duration: vm.duration || xp.duration || 0, "
+                "thumbnail: vm.thumbURL || '', uploader: ((vm.author || vm.user || {}).name) || ''}") or {}
+    except Exception as ex:
+        print(f"  XHamster: falha ao resolver stream: {ex}")
+        return None
+    finally:
+        if drv is not None:
+            _hard_kill_driver(drv)
+    headers = {"Referer": "https://xhamster.com/"}
+    # The page loads the AV1 renditions (this browser supports AV1); swap to the
+    # H.264 twin, which plays everywhere, if it exists.
+    h264 = re.sub(r"\.av1\.mp4\.m3u8(?=$|\?)", ".h264.mp4.m3u8", m3u8)
+    if h264 != m3u8:
+        try:
+            import requests
+            if requests.get(h264, headers=headers, timeout=15).status_code == 200:
+                m3u8 = h264
+        except Exception:
+            pass
+    m = re.search(r"-([A-Za-z0-9]+)/?$", url.split("?")[0])
+    meta = {"url": m3u8, "http_headers": headers,
+            "title": (page.get("title") or "").strip() or "xhamster_video",
+            "id": page.get("id") or (m.group(1) if m else "video"),
+            "uploader": page.get("uploader") or "", "duration": page.get("duration") or 0,
+            "thumbnail": page.get("thumbnail") or ""}
+    with _xh_stream_cache_lock:
+        _xh_stream_cache[url] = (time.time(), meta)
+        for k in [k for k, v in _xh_stream_cache.items() if time.time() - v[0] > _XH_STREAM_TTL]:
+            _xh_stream_cache.pop(k, None)
+    return meta
+
+
 def get_video_formats(url):
-    opts = build_ydl_opts({"skip_download": True}, url=url)
+    xh = _xh_prepare(url)
+    opts = build_ydl_opts({"skip_download": True, **({"http_headers": xh["http_headers"]} if xh else {})}, url=url)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+            info = ydl.extract_info(xh["url"] if xh else url, download=False)
+            if info and xh:
+                info.update({"title": xh["title"], "uploader": xh["uploader"],
+                             "duration": xh["duration"], "thumbnail": xh["thumbnail"]})
             if info:
                 fmts = []
                 for f in info.get("formats", []):
@@ -4090,13 +4183,24 @@ def download_task(task_id, url, format_id, out_dir):
     # selectors the UI sends), prefer H.264 over AV1/VP9/HEVC so the saved file
     # plays in any ordinary player. An explicit format_id from the picker is
     # unaffected; if a site only has non-H.264 streams, those are still used.
+    outtmpl = os.path.join(out_dir, "%(title)s_%(id)s.%(ext)s")
+    extra = {}
+    xh = _xh_prepare(url)   # None for non-XHamster URLs / if resolution failed
+    if xh:
+        # yt-dlp is handed the bare m3u8, so it can't know the title/id — bake
+        # them into the (literal) filename template instead.
+        safe_title = yt_dlp.utils.sanitize_filename(xh["title"], restricted=False)[:150].replace("%", "%%")
+        outtmpl = os.path.join(out_dir, f"{safe_title}_{xh['id']}.%(ext)s")
+        extra["http_headers"] = xh["http_headers"]
     opts = build_ydl_opts({"format": format_id,
                             "format_sort": ["vcodec:h264"],
-                            "outtmpl": os.path.join(out_dir, "%(title)s_%(id)s.%(ext)s"),
-                            "progress_hooks": [hook], "merge_output_format": "mp4"}, url=url)
+                            "outtmpl": outtmpl,
+                            "progress_hooks": [hook], "merge_output_format": "mp4", **extra}, url=url)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
+            info = ydl.extract_info(xh["url"] if xh else url, download=True)
+            if info and xh:
+                info.update({"title": xh["title"], "id": xh["id"]})
             if not info:
                 download_progress[task_id] = {
                     "status": "error",
@@ -4918,10 +5022,13 @@ def preview_video():
     bad = _check_public_url(url)
     if bad:
         return jsonify({"error": bad}), 400
-    opts = build_ydl_opts({"skip_download": True}, url=url)
+    xh = _xh_prepare(url)
+    opts = build_ydl_opts({"skip_download": True, **({"http_headers": xh["http_headers"]} if xh else {})}, url=url)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+            info = ydl.extract_info(xh["url"] if xh else url, download=False)
+            if info and xh:
+                info.update({"thumbnail": xh["thumbnail"], "duration": xh["duration"]})
             if not info:
                 return jsonify({"error": "Vídeo não encontrado"}), 404
             # Best combined (video+audio in one stream) — browser plays without merging.
