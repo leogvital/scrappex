@@ -3479,7 +3479,7 @@ def _x_open_session(t, url, need_vc):
 
         try:
             WebDriverWait(driver, 30).until(
-                EC.presence_of_element_located((By.CSS_SELECTOR, 'article[data-testid="tweet"]'))
+                EC.presence_of_element_located((By.CSS_SELECTOR, _TWEET_SEL))
             )
         except TimeoutException:
             title, cur = "", ""
@@ -3491,8 +3491,8 @@ def _x_open_session(t, url, need_vc):
             needs_login = "login" in cur.lower() or "login" in title.lower()
             _hard_kill_driver(driver)
             raise _NoResultsError(
-                "X solicitou login — reimporte os cookies." if needs_login
-                else "Nenhum resultado encontrado para esta busca."
+                ("X solicitou login — reimporte os cookies." if needs_login
+                 else "Nenhum resultado encontrado para esta busca.")
             )
 
         time.sleep(3)
@@ -3509,7 +3509,7 @@ def _x_open_session(t, url, need_vc):
                 if clicked:
                     time.sleep(3)
                     WebDriverWait(driver, 15).until(
-                        EC.presence_of_element_located((By.CSS_SELECTOR, 'article[data-testid="tweet"]'))
+                        EC.presence_of_element_located((By.CSS_SELECTOR, _TWEET_SEL))
                     )
                     time.sleep(2)
                 else:
@@ -3526,6 +3526,12 @@ def _x_open_session(t, url, need_vc):
 
 
 _STATUS_RE = __import__("re").compile(r"x\.com/([^/?#]+)/status/(\d+)")
+
+
+# X now ships the timeline without any data-testid attributes (articles are
+# plain <article> elements), so don't require data-testid="tweet". Plain
+# `article` also still matches the old markup.
+_TWEET_SEL = "article"
 
 
 def _canonical_tweet_url(art, By):
@@ -3705,7 +3711,7 @@ def _ss_parse(driver, seen_ids, results, page_size, need_video_check, duration_f
     import re
     from selenium.webdriver.common.by import By
 
-    for art in driver.find_elements(By.CSS_SELECTOR, 'article[data-testid="tweet"]'):
+    for art in driver.find_elements(By.CSS_SELECTOR, _TWEET_SEL):
         if len(results) >= page_size:
             break
         try:
@@ -3725,12 +3731,15 @@ def _ss_parse(driver, seen_ids, results, page_size, need_video_check, duration_f
                     continue
 
             text = ""
-            try:
-                text = art.find_element(
-                    By.CSS_SELECTOR, '[data-testid="tweetText"]'
-                ).text
-            except Exception:
-                pass
+            # tweetText testid is gone in the new markup; the text block is
+            # the element carrying a lang attribute.
+            for tsel in ('[data-testid="tweetText"]', 'div[lang]'):
+                try:
+                    text = art.find_element(By.CSS_SELECTOR, tsel).text
+                    if text:
+                        break
+                except Exception:
+                    pass
 
             thumbnail = _tw_thumb_url(_extract_video_thumbnail(art, By))
             duration  = _extract_video_duration(art, By)
