@@ -4623,12 +4623,7 @@ def search():
     if t not in ("home", "following") and not q:
         return jsonify({"error": "Query obrigatória"}), 400
 
-    if t == "keyword":
-        enc = urllib.parse.quote(f"{q} filter:videos")
-        url, need_vc = f"https://x.com/search?q={enc}&src=typed_query&f=video", False
-    elif t == "hashtag":
-        url, need_vc = f"https://x.com/hashtag/{q.lstrip('#')}?src=hashtag_click&f=video", False
-    elif t == "user":
+    if t == "user":
         url, need_vc = f"https://x.com/{q.lstrip('@')}/media", True
     elif t == "home":
         url, need_vc = "https://x.com/home", True
@@ -4636,8 +4631,11 @@ def search():
         # Same page as "home" — the "Seguindo" tab is selected via click below.
         url, need_vc = "https://x.com/home", True
     else:
+        if t == "hashtag":
+            q = "#" + q.lstrip("#")
         enc = urllib.parse.quote(f"{q} filter:videos")
-        url, need_vc = f"https://x.com/search?q={enc}&src=typed_query&f=video", False
+        # The Videos tab renders a grid without tweet articles.
+        url, need_vc = f"https://x.com/search?q={enc}&src=typed_query&f=top", False
 
     _ss_close()
     last_err = None
