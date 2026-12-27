@@ -4812,7 +4812,38 @@ def _run_single_search_task(task_id, body):
                                    "body": {"error": f"Erro no navegador: {e}"}, "finished": time.time()}
 
 
+# "Buscar em tudo" category selector (Tudo | Hétero | Trans | Lésbica).
+# For each platform, which of trans/sapphic exist as a real category that also
+# combines with a keyword search (checked against each scraper's own notes):
+# those get the category itself. Everywhere else — no such category, or the
+# site's search ignores it (Pornhub Trans, TNAFlix, RedTube, XNXX Sapphic,
+# Eporner, AnySex Sapphic, ...) — the category word is added to the query
+# instead, since a category that silently drops the keyword would return
+# unrelated videos. Hétero never adds a word: it is the default everywhere.
+_ALL_CAT_NATIVE = {
+    "xhamster": {"trans"}, "xvideos": {"trans"}, "xfree": {"trans"}, "xnxx": {"trans"},
+    "pornhub": {"sapphic"}, "anyporn": {"trans", "sapphic"}, "anysex": {"trans"},
+    "hclips": {"trans"},
+}
+_ALL_CAT_WORD = {"trans": "trans", "sapphic": "lesbian"}
+
+
 def _body_for_all_platform(platform, d):
+    body = _body_for_all_platform_base(platform, d)
+    cat = d.get("allCategory", "any")
+    if cat not in ("straight", "trans", "sapphic"):
+        return body   # "any": each platform keeps its own selected category, as before
+    if cat == "straight" or cat in _ALL_CAT_NATIVE.get(platform, ()):
+        if "category" in body:
+            body["category"] = cat
+    else:
+        if "category" in body:
+            body["category"] = "straight"
+        body["query"] = f"{body['query']} {_ALL_CAT_WORD[cat]}".strip()
+    return body
+
+
+def _body_for_all_platform_base(platform, d):
     q = d.get("query", "")
     count = d.get("count", 20)
     if platform == "x":

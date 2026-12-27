@@ -2257,6 +2257,8 @@
       // AnySex: no "gay" option — no navigable gay path found anywhere on the
       // site (confirmed against its full /videos/categories/ list).
       const [asCategory,  setAsCategory]  = useState("straight"); // AnySex: straight | sapphic | trans
+      // "Buscar em tudo" category: any (each platform's own selector) | straight | trans | sapphic
+      const [allCategory, setAllCategory] = useState("any");
       const [hcCategory,  setHcCategory]  = useState("straight"); // HClips: straight | gay | trans
       // YouJizz: no category support — its Gay/Trans filters are cookie-based
       // (/setFilter?filter=...), not a navigable URL, so there's no selector.
@@ -2472,7 +2474,8 @@
         if (h.platform==="all") {
           setSearchAllMode(true);
           setQuery(h.query||"");
-          searchAllPlatforms(h.query||"");
+          setAllCategory(h.category||"any");
+          searchAllPlatforms(h.query||"", h.category||"any");
           return;
         }
         setSearchAllMode(false);
@@ -2632,7 +2635,7 @@
           if (savedAll?.taskId) {
             setSearchAllMode(true); setQuery(savedAll.query||"");
             setSearchingAll(true);
-            pollSearchAllTask(savedAll.taskId, savedAll.query||"");
+            pollSearchAllTask(savedAll.taskId, savedAll.query||"", savedAll.category||"any");
           }
         } catch {}
       },[]); // eslint-disable-line
@@ -2849,7 +2852,7 @@
       const SEARCH_ALL_TASK_KEY = "scrapperx_search_all_task";
       const searchAllTaskIvRef = useRef(null);
 
-      function pollSearchAllTask(taskId, q){
+      function pollSearchAllTask(taskId, q, cat="any"){
         if (searchAllTaskIvRef.current) clearInterval(searchAllTaskIvRef.current);
         searchAllTaskIvRef.current = setInterval(async()=>{
           try{
@@ -2872,23 +2875,24 @@
             localStorage.removeItem(SEARCH_ALL_TASK_KEY);
             setSearchingAll(false);
             if (t.error) setAllErr(t.error);
-            else addToHistory({platform:"all", type:"search", query:q, category:undefined});
+            else addToHistory({platform:"all", type:"search", query:q, category:cat==="any"?undefined:cat});
           }catch{ /* transient poll failure — the interval just tries again next tick */ }
         }, 1500);
       }
 
-      async function searchAllPlatforms(qOverride){
+      async function searchAllPlatforms(qOverride, catOverride){
         const q = (qOverride ?? query).trim();
+        const cat = catOverride ?? allCategory;
         if(!q||searchingAll) return;
         setSearchingAll(true); setAllResults([]); setAllErr("");
         setAllSearchIds({}); setAllHasMore({}); setAllLoadingMore({}); setCheckedAll(new Set());
         try{
           const body = {query:q, xfCategory, phCategory, xnCategory, tfCategory, rtCategory, siteCategory,
-                        ypCategory, t8Category, tzCategory, epCategory, apCategory, asCategory, hcCategory, count};
+                        ypCategory, t8Category, tzCategory, epCategory, apCategory, asCategory, hcCategory, allCategory:cat, count};
           const r = await fetch(API+"/search/start_all",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
           const {task_id} = await r.json();
-          localStorage.setItem(SEARCH_ALL_TASK_KEY, JSON.stringify({taskId:task_id, query:q}));
-          pollSearchAllTask(task_id, q);
+          localStorage.setItem(SEARCH_ALL_TASK_KEY, JSON.stringify({taskId:task_id, query:q, category:cat}));
+          pollSearchAllTask(task_id, q, cat);
         }catch{ setAllErr("Erro de conexão."); setSearchingAll(false); }
       }
 
@@ -3078,8 +3082,24 @@
                     style={{width:"100%",padding:"12px 14px 12px 42px",background:"var(--bg-input)",border:"1px solid var(--border)",borderRadius:10,color:"var(--text)",fontSize:14,transition:"border-color .15s"}}
                     onFocus={e=>e.target.style.borderColor="#1d9bf0"} onBlur={e=>e.target.style.borderColor="var(--border)"}/>
                 </div>
+                <div style={{marginBottom:14}}>
+                  <label style={{fontSize:11,color:"var(--text-2)",display:"block",marginBottom:5}}>Categoria</label>
+                  <select value={allCategory} onChange={e=>setAllCategory(e.target.value)}
+                    style={{width:"100%",padding:"9px 10px",background:"var(--bg-input)",border:"1px solid var(--border)",
+                      borderRadius:8,color:"var(--text)",fontSize:13,cursor:"pointer",appearance:"auto"}}>
+                    <option value="any">🌐 Tudo (qualquer categoria)</option>
+                    <option value="straight">❤️ Heterossexual</option>
+                    <option value="trans">🏳️‍⚧️ Trans</option>
+                    <option value="sapphic">🏳️‍🌈 Lésbica</option>
+                  </select>
+                  {allCategory!=="any"&&allCategory!=="straight"&&(
+                    <div style={{marginTop:8,fontSize:12,color:"var(--text-2)",lineHeight:1.5}}>
+                      Onde o site tem essa categoria, a busca usa a categoria do site; nos demais, a palavra "{allCategory==="trans"?"trans":"lesbian"}" é somada à sua busca.
+                    </div>
+                  )}
+                </div>
                 <div style={{padding:"10px 14px",background:"rgba(29,155,240,.06)",border:"1px solid rgba(29,155,240,.2)",borderRadius:10,fontSize:12,color:"var(--text-2)",marginBottom:14,lineHeight:1.6}}>
-                  🌐 Busca a mesma palavra-chave em 𝕏, xHamster, XVideos, xFree e Pornhub, uma plataforma por vez (cada uma leva alguns segundos). Usa a categoria já selecionada em cada plataforma — {count} resultados por plataforma, com "carregar mais" independente pra cada uma depois. A busca roda no servidor: pode sair do app e voltar depois, o resultado estará pronto.
+                  🌐 Busca a mesma palavra-chave em todas as plataformas, uma por vez (cada uma leva alguns segundos). Em "Tudo", usa a categoria já selecionada em cada plataforma — {count} resultados por plataforma, com "carregar mais" independente pra cada uma depois. A busca roda no servidor: pode sair do app e voltar depois, o resultado estará pronto.
                 </div>
                 <button onClick={()=>searchAllPlatforms()} disabled={searchingAll||!query.trim()}
                   style={{width:"100%",padding:"12px 0",borderRadius:9999,border:"none",
