@@ -2,7 +2,7 @@
 
 *[Leia em português](README.pt-BR.md)*
 
-Local web application to search and download videos from **X (Twitter)**, **XHamster**, **XVideos**, **xFree**, **Pornhub**, **XNXX**, **TNAFlix**, **RedTube**, **YouPorn**, **Tube8**, **Thumbzilla**, **Eporner**, **YouJizz**, **Nuvid**, **HellPorno**, **AnyPorn** and **AnySex**.
+Local web application to search and download videos from **X (Twitter)**, **XHamster**, **XVideos**, **xFree**, **Pornhub**, **XNXX**, **TNAFlix**, **RedTube**, **YouPorn**, **Tube8**, **Thumbzilla**, **Eporner**, **YouJizz**, **Nuvid**, **HellPorno**, **AnyPorn**, **AnySex** and **HClips**.
 
 > See [ROADMAP.md](ROADMAP.md) for what's already done and what's planned next.
 
@@ -439,6 +439,16 @@ Direct HTML page scraping, no headless browser (`_scrape_anysex`). Two tabs — 
 - **The shemale section prefixes its own watch-page URLs** — `/shemale/video/<id>/<slug>/`, not plain `/video/<id>/...` (a bare `/video/<id>/` 404s for those ids, confirmed against the live site). The href regex allows an optional `shemale/` segment to handle both shapes rather than assuming one fixed path, same "broaden instead of narrow" lesson as several earlier regex fixes in this doc.
 - **Home/category pagination**: `/videos/new/`, `/videos/new/2/`, `/videos/categories/lesbian/`, `/videos/categories/lesbian/2/`, `/shemale/videos/new/`, `/shemale/videos/new/2/`, ... — all plain numbered paths, confirmed distinct ids between consecutive pages.
 - **Search pagination**: `/search/?q=<query>` (page 1) and `/search/2/?q=<query>` (page 2+, number inserted as its own path segment before the query string) — likewise plain and simple; the trans-combinable variant is the same shape under `/shemale/search/`.
+
+### HClips (hclips.com) — via HTTP (JSON API)
+Handled by `_scrape_hclips`. Two tabs — Home and Search — plus a Straight/Gay/Trans selector, 60 videos per page.
+
+- **The site is a client-rendered SPA — the HTML has no results.** Instead of a headless browser, the scraper calls the same JSON API the site's own JavaScript uses (found by reading `assets/app.js`): `/api/videos2.php?params=<ttl>/<gender>/relevance/60/search..<page>.all..&s=<query>` for search and `/api/json/videos2/<ttl>/<gender>/latest-updates/60/..<page>.all...json` for Home. A plain `GET` with a `Referer` works; no cookies or auth. (The Txxx entry in the ROADMAP stalled on the same network's API — the missing piece there was the parameter format.)
+- **Gender codes**: `str`, `gay`, `she`. Trans is `she` — `shemale`/`trans` come back as `invalid_gender`.
+- **Download and preview work through yt-dlp's generic path** — the video page exposes a plain MP4 (`hq.mp4`). No quality picker beyond that single file; the preview player was confirmed playing in a real browser, and a download was started and ran with normal progress.
+- **Empty results**: an unmatched query returns `videos_not_found`, which is mapped to "Nenhum resultado encontrado." rather than shown as an error. The API occasionally drops a connection with no reply, so the request is retried once.
+- **`<meta name="referrer" content="no-referrer">` in `index.html`**: HClips' CDN answers `403` to thumbnails *and* video when the request's `Referer` is this app. Without it every thumbnail was blank. It applies to all platforms; thumbnails on the other platforms were re-checked after the change and still load.
+- **No video page / related videos** for HClips yet: the title is not a link, since `/api/video-page/<site>` has no HClips support.
 
 ### A cross-search race in shared session state (found while testing Nuvid's "carregar mais" through the real UI, not just backend calls)
 Clicking a platform's tab auto-fires a background Home search (the existing auto-search-on-Home-tab effect), and `_SITE_SS[platform]` is a single dict shared across every request for that platform with no generation guard. If a user switches to Search and submits a real query before that auto-fired Home search's background thread finishes, the slower Home search's later writes (`page`/`seen_ids`/`finished`) can land *after* the real search already completed and returned results — silently corrupting its session state with no error anywhere. Root-caused by capturing every `/api/search*` request and response during a scripted UI interaction and finding two overlapping `/api/search/start` calls where the slower one mutated shared state after the faster one's response had already gone out. Fixed generically (not just for Nuvid) in `search()`'s external-sites branch: after the scrape call returns, if `ss["id"]` no longer matches this request's own `sid`, a newer search has since reset the session — the results already fetched are still returned to this specific caller (harmless), but none of the follow-up mutations run, since they'd only stomp a newer search's state with stale data.

@@ -2,6 +2,8 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8"/>
+  <!-- HClips' CDN answers 403 to thumbnails and video when the Referer is this app. -->
+  <meta name="referrer" content="no-referrer"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>X Video Scraper</title>
   <link rel="manifest" href="/manifest.webmanifest"/>
@@ -101,7 +103,7 @@
 
     // Shared platform label map — used by VideoCard's badge in "buscar em
     // tudo" results and by the search-history labels inside App.
-    const PLATFORM_LABEL = {x:"𝕏",xhamster:"xHamster",xvideos:"XVideos",xfree:"xFree",pornhub:"Pornhub",xnxx:"XNXX",tnaflix:"TNAFlix",redtube:"RedTube",youporn:"YouPorn",tube8:"Tube8",thumbzilla:"Thumbzilla",eporner:"Eporner",youjizz:"YouJizz",nuvid:"Nuvid",hellporno:"HellPorno",anyporn:"AnyPorn",anysex:"AnySex",all:"🌐 Tudo"};
+    const PLATFORM_LABEL = {x:"𝕏",xhamster:"xHamster",xvideos:"XVideos",xfree:"xFree",pornhub:"Pornhub",xnxx:"XNXX",tnaflix:"TNAFlix",redtube:"RedTube",youporn:"YouPorn",tube8:"Tube8",thumbzilla:"Thumbzilla",eporner:"Eporner",youjizz:"YouJizz",nuvid:"Nuvid",hellporno:"HellPorno",anyporn:"AnyPorn",anysex:"AnySex",hclips:"HClips",all:"🌐 Tudo"};
 
     const Spin = ({size=20,color="#1d9bf0"}) => (
       <div style={{width:size,height:size,border:"2px solid rgba(255,255,255,0.12)",borderTopColor:color,borderRadius:"50%",animation:"spin .7s linear infinite",flexShrink:0}}/>
@@ -2255,6 +2257,7 @@
       // AnySex: no "gay" option — no navigable gay path found anywhere on the
       // site (confirmed against its full /videos/categories/ list).
       const [asCategory,  setAsCategory]  = useState("straight"); // AnySex: straight | sapphic | trans
+      const [hcCategory,  setHcCategory]  = useState("straight"); // HClips: straight | gay | trans
       // YouJizz: no category support — its Gay/Trans filters are cookie-based
       // (/setFilter?filter=...), not a navigable URL, so there's no selector.
       const [checked,     setChecked]     = useState(new Set()); // multi-select IDs
@@ -2488,6 +2491,7 @@
         if (h.platform==="eporner") setEpCategory(h.category||"straight");
         if (h.platform==="anyporn") setApCategory(h.category||"straight");
         if (h.platform==="anysex") setAsCategory(h.category||"straight");
+        if (h.platform==="hclips") setHcCategory(h.category||"straight");
         if (h.platform==="xhamster"||h.platform==="xvideos") setSiteCategory(h.category||"straight");
         search({platform:h.platform, type:h.type, query:h.query||"", category:h.category});
       }
@@ -2639,7 +2643,7 @@
         if (firstRenderRef.current) { firstRenderRef.current = false; return; }
         if (platform === "x" && (type === "home" || type === "following")) search();
         if (platform !== "x" && type === "home") search();
-      }, [type, platform, xfCategory, phCategory, xnCategory, xnSort, xnDuration, tfCategory, tfSort, tfDuration, rtCategory, rtSort, rtDuration, siteCategory, ypCategory, t8Category, tzCategory, epCategory, apCategory, asCategory]); // eslint-disable-line
+      }, [type, platform, xfCategory, phCategory, xnCategory, xnSort, xnDuration, tfCategory, tfSort, tfDuration, rtCategory, rtSort, rtDuration, siteCategory, ypCategory, t8Category, tzCategory, epCategory, apCategory, asCategory, hcCategory]); // eslint-disable-line
 
       // Auto-scroll infinito: carrega mais ao chegar perto do fim da página.
       // `lastAutoLoadRef` enforces a minimum gap between auto-triggered loads —
@@ -2744,10 +2748,11 @@
                          : ePlatform==="eporner" ? epCategory
                          : ePlatform==="anyporn" ? apCategory
                          : ePlatform==="anysex" ? asCategory
+                         : ePlatform==="hclips" ? hcCategory
                          : (ePlatform==="xhamster"||ePlatform==="xvideos") ? siteCategory
                          : undefined;
         const _httpPlatforms = ["xfree","pornhub","xnxx","tnaflix","redtube","xhamster","xvideos",
-                                 "youporn","tube8","thumbzilla","eporner","youjizz","nuvid","hellporno","anyporn","anysex"];
+                                 "youporn","tube8","thumbzilla","eporner","youjizz","nuvid","hellporno","anyporn","anysex","hclips"];
         const needQuery = ePlatform==="x" ? (eType!=="home" && eType!=="following")
                         : _httpPlatforms.includes(ePlatform) ? eType!=="home"
                         : true;
@@ -2768,7 +2773,7 @@
                     ? {query:(eType==="home"?"":eQuery.trim()),platform:ePlatform,type:eType,category:eCategory,sort:tfSort,duration:tfDuration,count}
                     : ePlatform==="redtube"
                       ? {query:(eType==="home"?"":eQuery.trim()),platform:ePlatform,type:eType,category:eCategory,sort:rtSort,duration:rtDuration,count}
-                      : (ePlatform==="youporn"||ePlatform==="tube8"||ePlatform==="thumbzilla"||ePlatform==="eporner"||ePlatform==="anyporn"||ePlatform==="anysex")
+                      : (ePlatform==="youporn"||ePlatform==="tube8"||ePlatform==="thumbzilla"||ePlatform==="eporner"||ePlatform==="anyporn"||ePlatform==="anysex"||ePlatform==="hclips")
                         ? {query:(eType==="home"?"":eQuery.trim()),platform:ePlatform,type:eType,category:eCategory,count}
                         : (ePlatform==="youjizz"||ePlatform==="nuvid"||ePlatform==="hellporno")
                           ? {query:(eType==="home"?"":eQuery.trim()),platform:ePlatform,type:eType,count}
@@ -2815,7 +2820,7 @@
       // too — site está devolvendo 403/Cloudflare pro domínio inteiro (ver comentário
       // na lista de abas acima).
       const ALL_PLATFORMS = ["x","xhamster","xvideos","xfree","pornhub","xnxx","tnaflix","redtube",
-                             "youporn","eporner","youjizz","nuvid","anyporn","anysex"];
+                             "youporn","eporner","youjizz","nuvid","anyporn","anysex","hclips"];
       const [searchAllMode, setSearchAllMode] = useState(false);
       const [allResults,    setAllResults]    = useState([]);
       const [searchingAll,  setSearchingAll]  = useState(false);
@@ -2879,7 +2884,7 @@
         setAllSearchIds({}); setAllHasMore({}); setAllLoadingMore({}); setCheckedAll(new Set());
         try{
           const body = {query:q, xfCategory, phCategory, xnCategory, tfCategory, rtCategory, siteCategory,
-                        ypCategory, t8Category, tzCategory, epCategory, apCategory, asCategory, count};
+                        ypCategory, t8Category, tzCategory, epCategory, apCategory, asCategory, hcCategory, count};
           const r = await fetch(API+"/search/start_all",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
           const {task_id} = await r.json();
           localStorage.setItem(SEARCH_ALL_TASK_KEY, JSON.stringify({taskId:task_id, query:q}));
@@ -3042,6 +3047,7 @@
                   // {id:"hellporno", label:"HellPorno"},
                   {id:"anyporn",  label:"AnyPorn"},
                   {id:"anysex",   label:"AnySex"},
+                  {id:"hclips",   label:"HClips"},
                   {id:"all",      label:"🌐 Tudo"},
                 ].map(p=>{
                   const active = p.id==="all" ? searchAllMode : (!searchAllMode && platform===p.id);
@@ -3537,6 +3543,33 @@
                 </div>
               )}
 
+              {/* HClips: mode tabs (Home / Busca) + categoria */}
+              {platform==="hclips"&&(
+                <div className="tabsbar" style={{display:"flex",gap:5,marginBottom:16,background:"var(--bg-input)",padding:4,borderRadius:10,border:"1px solid var(--border)"}}>
+                  {[{id:"home",label:"🏠 Home"},{id:"search",label:"🔍 Busca"}].map(t=>(
+                    <button key={t.id} onClick={()=>setType(t.id)}
+                      style={{flex:1,padding:"8px 4px",borderRadius:8,border:"none",
+                        background:type===t.id?"rgba(29,155,240,.15)":"transparent",
+                        color:type===t.id?"#1d9bf0":"var(--text-2)",fontSize:12,fontWeight:type===t.id?700:400,
+                        cursor:"pointer",transition:"all .15s",outline:type===t.id?"1px solid rgba(29,155,240,.3)":"none"}}>
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {platform==="hclips"&&(
+                <div style={{marginBottom:14}}>
+                  <label style={{fontSize:11,color:"var(--text-2)",display:"block",marginBottom:5}}>Categoria</label>
+                  <select value={hcCategory} onChange={e=>setHcCategory(e.target.value)}
+                    style={{width:"100%",padding:"9px 10px",background:"var(--bg-input)",border:"1px solid var(--border)",
+                      borderRadius:8,color:"var(--text)",fontSize:13,cursor:"pointer",appearance:"auto"}}>
+                    <option value="straight">❤️ Heterossexual</option>
+                    <option value="gay">🏳️‍🌈 Gay</option>
+                    <option value="trans">🏳️‍⚧️ Trans</option>
+                  </select>
+                </div>
+              )}
+
               {/* AnySex: mode tabs (Home / Busca) */}
               {platform==="anysex"&&(
                 <div className="tabsbar" style={{display:"flex",gap:5,marginBottom:16,background:"var(--bg-input)",padding:4,borderRadius:10,border:"1px solid var(--border)"}}>
@@ -3658,7 +3691,7 @@
                 <div style={{position:"relative",marginBottom:14}}>
                   <div style={{position:"absolute",left:13,top:"50%",transform:"translateY(-50%)",color:"var(--text-2)"}}><SrchI/></div>
                   <input value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.key==="Enter"&&search()}
-                    placeholder={platform==="x"?ph[type]:(platform==="xhamster"?"Buscar no xHamster…":(platform==="xfree"?"Buscar no xFree…":platform==="pornhub"?"Buscar no Pornhub…":platform==="xnxx"?"Buscar no XNXX…":platform==="tnaflix"?"Buscar no TNAFlix…":platform==="redtube"?"Buscar no RedTube…":platform==="youporn"?"Buscar no YouPorn…":platform==="tube8"?"Buscar no Tube8…":platform==="thumbzilla"?"Buscar no Thumbzilla…":platform==="eporner"?"Buscar no Eporner…":platform==="youjizz"?"Buscar no YouJizz…":platform==="nuvid"?"Buscar no Nuvid…":platform==="hellporno"?"Buscar no HellPorno…":platform==="anyporn"?"Buscar no AnyPorn…":platform==="anysex"?"Buscar no AnySex…":"Buscar no XVideos…"))}
+                    placeholder={platform==="x"?ph[type]:(platform==="xhamster"?"Buscar no xHamster…":(platform==="xfree"?"Buscar no xFree…":platform==="pornhub"?"Buscar no Pornhub…":platform==="xnxx"?"Buscar no XNXX…":platform==="tnaflix"?"Buscar no TNAFlix…":platform==="redtube"?"Buscar no RedTube…":platform==="youporn"?"Buscar no YouPorn…":platform==="tube8"?"Buscar no Tube8…":platform==="thumbzilla"?"Buscar no Thumbzilla…":platform==="eporner"?"Buscar no Eporner…":platform==="youjizz"?"Buscar no YouJizz…":platform==="nuvid"?"Buscar no Nuvid…":platform==="hellporno"?"Buscar no HellPorno…":platform==="hclips"?"Buscar no HClips…":platform==="anyporn"?"Buscar no AnyPorn…":platform==="anysex"?"Buscar no AnySex…":"Buscar no XVideos…"))}
                     style={{width:"100%",padding:"12px 14px 12px 42px",background:"var(--bg-input)",border:"1px solid var(--border)",borderRadius:10,color:"var(--text)",fontSize:14,transition:"border-color .15s"}}
                     onFocus={e=>e.target.style.borderColor="#1d9bf0"} onBlur={e=>e.target.style.borderColor="var(--border)"}/>
                 </div>
@@ -3787,7 +3820,7 @@
                 const disabled  = searching||(needQuery&&!query.trim());
                 const btnLabel  = platform==="x"&&type==="home"        ? "Carregar Para Você"
                                 : platform==="x"&&type==="following"   ? "Carregar Seguindo"
-                                : type==="home"                        ? "Carregar "+({xfree:"xFree",pornhub:"Pornhub",xnxx:"XNXX",tnaflix:"TNAFlix",redtube:"RedTube",xhamster:"xHamster",xvideos:"XVideos",youporn:"YouPorn",tube8:"Tube8",thumbzilla:"Thumbzilla",eporner:"Eporner",youjizz:"YouJizz",nuvid:"Nuvid",hellporno:"HellPorno",anyporn:"AnyPorn",anysex:"AnySex"}[platform]||platform)+" Home"
+                                : type==="home"                        ? "Carregar "+({xfree:"xFree",pornhub:"Pornhub",xnxx:"XNXX",tnaflix:"TNAFlix",redtube:"RedTube",xhamster:"xHamster",xvideos:"XVideos",youporn:"YouPorn",tube8:"Tube8",thumbzilla:"Thumbzilla",eporner:"Eporner",youjizz:"YouJizz",nuvid:"Nuvid",hellporno:"HellPorno",anyporn:"AnyPorn",anysex:"AnySex",hclips:"HClips"}[platform]||platform)+" Home"
                                 : platform==="xhamster"                ? "Buscar no xHamster"
                                 : platform==="xvideos"                 ? "Buscar no XVideos"
                                 : platform==="xfree"                   ? "Buscar no xFree"
@@ -3804,6 +3837,7 @@
                                 : platform==="hellporno"               ? "Buscar no HellPorno"
                                 : platform==="anyporn"                 ? "Buscar no AnyPorn"
                                 : platform==="anysex"                  ? "Buscar no AnySex"
+                                : platform==="hclips"                  ? "Buscar no HClips"
                                 : "Buscar Vídeos";
                 return (
                   <button onClick={()=>search()} disabled={disabled}
@@ -3843,7 +3877,7 @@
                 </div>
                 <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))",gap:13}}>
                   {results.map(v=><VideoCard key={v.id} video={v}
-                    onOpenPage={v=>openVideoPage(v,platform)}
+                    onOpenPage={platform==="hclips"?undefined:(v=>openVideoPage(v,platform))}
                     onSelect={vid=>{setSelVideo(vid);setShowModal(true);}}
                     selected={selVideo?.id===v.id&&showModal}
                     isChecked={checked.has(v.id)}
@@ -3880,7 +3914,7 @@
                 </div>
                 <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))",gap:13}}>
                   {allResults.map((v,i)=><VideoCard key={v._platform+"-"+v.id+"-"+i} video={v}
-                    onOpenPage={video=>openVideoPage(video,v._platform)}
+                    onOpenPage={v._platform==="hclips"?undefined:(video=>openVideoPage(video,v._platform))}
                     onSelect={vid=>{setSelVideo(vid);setShowModal(true);}}
                     selected={selVideo?.id===v.id&&showModal}
                     checkKey={v._platform+"-"+v.id}

@@ -28,6 +28,7 @@ Status do projeto e próximos passos. Mantido junto com o [README.pt-BR.md](READ
 | HellPorno | Raspa normal, **escondido da interface** — domínio inteiro agora bloqueado pelo Cloudflare Turnstile | — | — | HTTP |
 | AnyPorn | ✓ (filtro de categoria fraco — site pesa muito mais a palavra-chave) | ✓ | Hétero/Gay/Sáfica/Trans | HTTP |
 | AnySex | ✓ (Sáfica não combina com Busca — limitação do site) | ✓ | Hétero/Sáfica/Trans (sem Gay — nenhum achado) | HTTP |
+| HClips | ✓ | ✓ | Hétero/Gay/Trans | HTTP (API JSON do site) |
 
 ### Conta e sessão
 - Login do app com usuário/senha configuráveis via `.env.local` (fora do repositório — veja `.env.local.example`), sessão persistente — sobrevive a fechar o navegador (cookie de 30 dias) e a reiniciar o servidor (chave secreta salva em disco)
@@ -142,6 +143,7 @@ Status do projeto e próximos passos. Mantido junto com o [README.pt-BR.md](READ
 - [x] Nuvid, HellPorno adicionados (ver tabela acima)
 - [x] AnyPorn adicionado (ver tabela acima)
 - [x] AnySex adicionado (ver tabela acima)
+- [x] HClips adicionado (ver tabela acima) — usa a API JSON do próprio site; destravado ao achar o formato certo dos parâmetros, que faltava na tentativa do Txxx abaixo
 - [ ] **Txxx**: pesquisado na mesma leva do Nuvid/HellPorno — o download via yt-dlp confirmado funcionando direto (o extrator dedicado dele é compartilhado por uma rede inteira: hclips/hdzog/hotmovs/inporn/privatehomeclips/tubepornclassic/upornia/vjav/vxxx/voyeurhit), mas raspar busca/navegação se mostrou bem mais difícil que o esperado: a página `/search/` é um SPA renderizado no cliente sem resultados vindos do servidor, a API interna dele (`videos2.php`) devolve `"Search string empty"` pro mesmo pedido que um navegador de verdade manda (um requisito de autenticação/sessão não resolvido), e tem um modal real de verificação de idade mais um anúncio sobreposto bloqueando a interação com a caixa de busca num navegador automatizado. Pausado em vez de continuar escalando esforço — precisaria investigar mais o requisito de autenticação real da API, ou se comprometer com automação completa de navegador apesar da pilha de pop-ups
 - [ ] **Motherless**: domínio nem resolve nesse servidor (falha de DNS) — não testado além disso
 - [ ] **Slutload**: domínio agora redireciona pra um site de câmera ao vivo (mesmo beco sem saída do PornRabbit), não vídeos gravados — descartado

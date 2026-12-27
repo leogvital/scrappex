@@ -840,7 +840,7 @@ def _new_site_ss():
     }
 
 
-_SITE_SS = {site: _new_site_ss() for site in ("xhamster", "xvideos", "pornhub", "xnxx", "tnaflix", "redtube", "youporn", "tube8", "thumbzilla", "eporner", "youjizz", "nuvid", "hellporno", "anyporn", "anysex")}
+_SITE_SS = {site: _new_site_ss() for site in ("xhamster", "xvideos", "pornhub", "xnxx", "tnaflix", "redtube", "youporn", "tube8", "thumbzilla", "eporner", "youjizz", "nuvid", "hellporno", "anyporn", "anysex", "hclips")}
 _SITE_SS_TIMEOUT = 600
 
 # ── xFree session (Selenium — both home and search load/paginate via client-side
@@ -2689,6 +2689,68 @@ def _parse_anysex_cards(html):
     return results
 
 
+# ── HClips (Txxx network) ────────────────────────────────────────────────────
+# The pages are a client-rendered SPA with no results in the HTML, so this calls
+# the same JSON API the site's own JavaScript uses (found in assets/app.js).
+# "she" is the site's code for trans; "shemale" is rejected as invalid_gender.
+_HC_GENDER = {"straight": "str", "gay": "gay", "trans": "she"}
+
+
+def _scrape_hclips(query, page=1, category="straight"):
+    """
+    One page (60 videos, 1-based) of HClips. query='' → latest uploads for the
+    category. Returns (results_list, error_or_None).
+    """
+    import requests, urllib.parse
+
+    gender = _HC_GENDER.get(category, "str")
+    if query:
+        url = (f"https://hclips.com/api/videos2.php?params=259200/{gender}/relevance/60/"
+               f"search..{page}.all..&s={urllib.parse.quote(query)}")
+    else:
+        url = f"https://hclips.com/api/json/videos2/7200/{gender}/latest-updates/60/..{page}.all...json"
+
+    headers = {**_SITE_HEADERS, "Referer": "https://hclips.com/"}
+    for attempt in (1, 2):   # the API occasionally drops a connection without replying
+        try:
+            r = requests.get(url, headers=headers, timeout=20)
+            r.raise_for_status()
+            data = r.json()
+            break
+        except Exception as ex:
+            if attempt == 2:
+                return [], f"Erro ao acessar HClips: {ex}"
+            time.sleep(1)
+    if data.get("code") == "videos_not_found":
+        return [], "Nenhum resultado encontrado."
+    if data.get("error"):
+        return [], f"HClips recusou a busca ({data.get('code', 'erro desconhecido')})."
+
+    results = []
+    for v in data.get("videos") or []:
+        vid, slug = str(v.get("video_id", "")), v.get("dir", "")
+        if not vid or not slug or str(v.get("is_private", "0")) == "1":
+            continue
+        duration = 0
+        try:
+            for part in str(v.get("duration", "")).split(":"):
+                duration = duration * 60 + int(part)
+        except ValueError:
+            duration = 0
+        results.append({
+            "id":          vid,
+            "url":         f"https://hclips.com/videos/{vid}/{slug}/",
+            "title":       v.get("title") or f"HClips #{vid}",
+            "uploader":    "",
+            "uploader_id": "",
+            "duration":    duration,
+            "thumbnail":   v.get("scr", ""),
+            "view_count":  int(v.get("video_viewed") or 0),
+            "like_count":  int(v.get("likes") or 0),
+        })
+    return results, (None if results else "Nenhum resultado encontrado.")
+
+
 # ── XNXX category → URL segment. Unlike Pornhub (dedicated subdomain/path per
 # orientation), XNXX filters everything through /search/<segments>: a single
 # extra path segment before the query acts as a category filter for "gay" and
@@ -3261,6 +3323,8 @@ def search_site_page(site, query, page, sort="relevance", duration="any", catego
         results, err = _scrape_anyporn(query, page=page, category=category)
     elif site == "anysex":
         results, err = _scrape_anysex(query, page=page, category=category)
+    elif site == "hclips":
+        results, err = _scrape_hclips(query, page=page, category=category)
     else:
         return [], 0, f"Plataforma não suportada: {site}"
 
@@ -4536,7 +4600,7 @@ def search():
     # ── External sites (XHamster, XVideos, Pornhub, XNXX, TNAFlix) ────────────
     if platform in ("xhamster", "xvideos", "pornhub", "xnxx", "tnaflix", "redtube",
                     "youporn", "tube8", "thumbzilla", "eporner", "youjizz",
-                    "nuvid", "hellporno", "anyporn", "anysex"):
+                    "nuvid", "hellporno", "anyporn", "anysex", "hclips"):
         # query="" is valid now — it means "Home" (browse the category's landing feed)
         sort     = d.get("sort", "relevance")
         duration = d.get("duration", "any")
@@ -4713,7 +4777,7 @@ _SEARCH_TASK_MAX_AGE = 3600  # seconds — stale finished tasks get swept by the
 # All three still work as single-platform search/browse if hit directly
 # (search_site_page, _SITE_SS) — only excluded from this aggregate list.
 _ALL_SEARCH_PLATFORMS = ["x", "xhamster", "xvideos", "xfree", "pornhub", "xnxx", "tnaflix", "redtube",
-                          "youporn", "eporner", "youjizz", "nuvid", "anyporn", "anysex"]
+                          "youporn", "eporner", "youjizz", "nuvid", "anyporn", "anysex", "hclips"]
 
 
 def _call_search_view(body):
@@ -4779,6 +4843,8 @@ def _body_for_all_platform(platform, d):
         return {"query": q, "platform": "hellporno", "type": "search", "count": count}
     if platform == "anyporn":
         return {"query": q, "platform": "anyporn", "type": "search", "category": d.get("apCategory", "straight"), "count": count}
+    if platform == "hclips":
+        return {"query": q, "platform": "hclips", "type": "search", "category": d.get("hcCategory", "straight"), "count": count}
     if platform == "anysex":
         return {"query": q, "platform": "anysex", "type": "search", "category": d.get("asCategory", "straight"), "count": count}
     return {"query": q, "platform": platform, "type": "search", "sort": "relevance", "duration": "any",

@@ -28,6 +28,7 @@ Project status and next steps. Kept alongside [README.md](README.md) (which docu
 | HellPorno | Scrapes fine, **hidden from UI** — whole domain now 403s behind Cloudflare Turnstile | — | — | HTTP |
 | AnyPorn | ✓ (category filter weak — site weighs keyword much more) | ✓ | Straight/Gay/Sapphic/Trans | HTTP |
 | AnySex | ✓ (Sapphic not combinable with Search — site limitation) | ✓ | Straight/Sapphic/Trans (no Gay — none found) | HTTP |
+| HClips | ✓ | ✓ | Straight/Gay/Trans | HTTP (site's JSON API) |
 
 ### Account and session
 - App login with username/password configurable via `.env.local` (outside the repository — see `.env.local.example`), persistent session — survives closing the browser (30-day cookie) and restarting the server (secret key saved to disk)
@@ -142,6 +143,7 @@ Project status and next steps. Kept alongside [README.md](README.md) (which docu
 - [x] Nuvid, HellPorno added (see table above)
 - [x] AnyPorn added (see table above)
 - [x] AnySex added (see table above)
+- [x] HClips added (see table above) — uses the site's own JSON API; unblocked by finding the right parameter format, which the Txxx attempt below was missing
 - [ ] **Txxx**: researched as part of the same batch as Nuvid/HellPorno — yt-dlp download confirmed working directly (its dedicated extractor is shared across a whole network: hclips/hdzog/hotmovs/inporn/privatehomeclips/tubepornclassic/upornia/vjav/vxxx/voyeurhit), but scraping search/browsing turned out considerably harder than expected: the `/search/` page is a client-rendered SPA with no server-rendered results, its internal `videos2.php` API returns `"Search string empty"` for the same request a real browser sends (an unresolved auth/session requirement), and a real age-verification modal plus an ad overlay both block interacting with the search box in an automated browser. Paused rather than keep escalating effort — would need more investigation into the API's actual auth requirement, or committing to full browser automation despite the popup stacking
 - [ ] **Motherless**: domain doesn't resolve from this server at all (DNS failure) — untested beyond that
 - [ ] **Slutload**: domain now redirects to a live-cam site (same dead-end as PornRabbit), not pre-recorded videos — dropped
